@@ -14,6 +14,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M4 Playback - App boots, ConsentDialog, StreamPlayer shows phone video
 - [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
 - [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle; tests green (needs M2 and M4 first)
+- [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI; PlainTransportTests green (needs M2 and M3 first)
 
 ## Rules
 
@@ -61,6 +62,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Letterbox mapping - PointerMapper maps against the video rectangle inside the element (Uniform stretch); clicks on the bars are ignored - map against the whole element
 - Control consent - Control toggle on the PC, default off, usable only when Hello `input` is true - control always on when the phone allows it
 - Move rate - one Move per 16 ms at most - every mouse sample
+- Encryption toggle - PC-owned switch, on at every start and never persisted, advertised as DNS-SD TXT `tls` via the same DnsServiceRegister call - phone-side switch (listener must know the mode before the first byte); sniffing the first byte (custom stream wrapper)
+- Plaintext link - same frames on a plain NetworkStream, no SslStream - a separate plaintext protocol
+- Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
 
 ## Files (thing - what does)
 
@@ -87,8 +91,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; null outside it; wheel notch → Scroll dy
 - Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
 - Net/TlsCertificate.cs - per-run self-signed cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
-- Net/ReceiverServer.cs - TcpListener + SslStream (TLS 1.3) accept loop; exposes Port; one session at a time, extra clients get Reject
-- Net/ReceiverSession.cs - one connection: read Hello, raise ConsentRequested(name, code) and await Allow or Deny, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye; SendInput(InputMessage) works only after Accept and when Hello `input` is true; raises Ended
+- Net/ReceiverServer.cs - TcpListener accept loop; `Encrypted` option: SslStream (TLS 1.3) when on, plain NetworkStream when off; exposes Port and Encrypted; one session at a time, extra clients get Reject
+- Net/ReceiverSession.cs - one connection: read Hello, raise ConsentRequested(name, code; null code = plaintext) and await Allow or Deny, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye; SendInput(InputMessage) works only after Accept, over TLS, and when Hello `input` is true; raises Ended
 - Playback/FrameQueue.cs - bounded Channel of Video frames; when full, drops until next IDR and signals a keyframe request
 
 ### src/ScreenShare.App (WinUI 3)
@@ -96,12 +100,12 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ScreenShare.App.csproj - WinExe, WinUI, unpackaged, self-contained, references Core
 - app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
 - NativeMethods.txt - CsWin32 API list for DNS-SD
-- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit
-- MainWindow.xaml, MainWindow.xaml.cs - hosts MediaPlayerElement without transport controls plus status text and Control toggle; F11 toggles fullscreen, double-click too while control is off
-- ViewModels/MainViewModel.cs - UI state (Waiting, Consent, Streaming, Error), PC name, Stop and ToggleFullscreen commands; ControlAvailable (from Hello) and ControlEnabled
+- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; rebuilds ReceiverServer and re-registers DNS-SD when encryption toggles; disposes on exit
+- MainWindow.xaml, MainWindow.xaml.cs - hosts MediaPlayerElement without transport controls plus status text, Encryption toggle (enabled only while Waiting) and Control toggle; F11 toggles fullscreen, double-click too while control is off; Unencrypted badge while streaming plaintext
+- ViewModels/MainViewModel.cs - UI state (Waiting, Consent, Streaming, Error), PC name, Stop and ToggleFullscreen commands; ControlAvailable (from Hello and TLS) and ControlEnabled; EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player; left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
-- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny
-- Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback); deregisters on exit
+- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code (unencrypted warning instead when plaintext), Allow and Deny
+- Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
 - Playback/StreamPlayer.cs - MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; resets on new session
 
 ### tests/ScreenShare.Core.Tests
@@ -113,6 +117,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video; SendInput reaches the phone only when Hello `input` is true
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
+- PlainTransportTests.cs - loopback without TLS: Hello → consent (null code) → Accept → Video; SendInput refused; TLS client against a plaintext listener fails cleanly
 
 ## Gotchas
 
@@ -126,3 +131,5 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation; mapping assumes the frame is the whole screen, so taps land wrong (v1)
+- Encryption toggle - changes the listener port; only switch while Waiting; never touch it mid-session
+- Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual

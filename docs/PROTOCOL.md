@@ -3,8 +3,8 @@
 Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same session.
 
 - Roles - PC listens and advertises; phone connects and sends video
-- Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port
-- Transport - TCP + TLS 1.3 only; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code
+- Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; TXT `tls` = `1` or `0`
+- Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only per Encryption toggle
 - Frame - `type u8 | length u32 big-endian | payload`; payload over 8 MiB = protocol error, close socket
 
 ## Frame types
@@ -27,11 +27,22 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Shape - `{"proto":1,"name":"Pixel 9","width":1920,"height":1080,"fps":30,"input":false,"nonce":"<32 hex chars>"}`
 - name - phone display name shown in the consent dialog
 - width, height, fps - fixed for the whole session
-- input - optional, absent = false; true only when the phone user allowed PC control and the input service is running
+- input - optional, absent = false; true only when the phone user allowed PC control, the input service is running and the link is TLS
 - nonce - 16 random bytes from the phone, hex encoded
+
+## Encryption toggle
+
+- Owner - PC; switch only while no session runs; on at every app start, never persisted; PC restarts listener and DNS-SD registration on change
+- Advertise - TXT `tls=0` when off, `tls=1` when on; absent or any other value = on
+- Plaintext - same frames directly on TCP, no TLS; phone connects this way only when TXT says `0` and the phone user confirmed
+- Manual host:port - dev fallback has no TXT; phone has its own Encrypted switch, default on
+- No pairing code - there is no cert to bind to; PC consent shows an unencrypted warning instead
+- Input control - off in plaintext; phone sends `input` false, PC never sends 07-09
+- Risk - anyone on the LAN can watch the stream or pose as the PC
 
 ## Pairing code
 
+- TLS only
 - certSha256 - SHA-256 of the DER bytes of the PC's TLS leaf cert
 - nonce - the 16 raw bytes from Hello
 - Code - first 4 bytes of SHA-256(certSha256 ‖ nonce) as u32 big-endian, mod 1,000,000, zero-padded to 6 digits
@@ -40,8 +51,8 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 ## Session flow
 
-1. Phone finds PC, connects over TLS, sends Hello
-2. Both screens show the pairing code; PC user taps Allow or Deny
+1. Phone finds PC, connects (TLS, or plaintext after the phone user confirms), sends Hello
+2. Both screens show the pairing code, or an unencrypted warning in plaintext; PC user taps Allow or Deny
 3. PC sends Accept or Reject; Reject is followed by socket close
 4. Phone starts capture, sends Video frames
 5. Either side sends Bye or closes the socket to end
@@ -56,7 +67,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 ## Input control
 
-- When - only after Accept and only if Hello `input` was true; otherwise the phone ignores 07-09
+- When - only after Accept, over TLS, and only if Hello `input` was true; otherwise the phone ignores 07-09
 - Coordinates - u16 normalized over the video frame, 0 = left or top, 65535 = right or bottom; phone scales to display pixels
 - Pointer actions - 0 Down, 1 Move, 2 Up; one touch point; PC sends Up when the session or the pointer is lost
 - Scroll - swipe from (x, y) by dy; dy is a signed fraction of height on the same 65535 scale; dy > 0 = finger moves down; PC chooses the distance
