@@ -5,11 +5,11 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 code and tests written; everything else (Net, Input, App, .xaml, app.manifest) is still an empty placeholder; CI stays red until App code lands (expected)
-- Untested - nothing here has run: no .NET SDK where M1 was written (network blocked it); first CI run may need fixes in M1 files and in the config files
-- Next - read the first CI run, fix M1 until Core tests are green, tick M1, then M2
-- [ ] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (written; pairing vectors cross-checked in Python and in the Android repo's Kotlin tests)
-- [ ] M2 Session - TlsCertificate, ReceiverServer, ReceiverSession, loopback test with fake phone
+- State - M1 green on CI; M2 code and tests written (Core Net); App, Input, .xaml, app.manifest still empty placeholders; CI stays red at Publish until App code lands (expected)
+- Untested - M2 tests have not run yet (no .NET SDK in the authoring sandbox; CI is the only runner); config files other than Core and Tests are unproven
+- Next - read the CI run for M2, fix until Core tests are green, tick M2, then M3
+- [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
+- [ ] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (written, awaiting green CI)
 - [ ] M3 Discovery - DnsSdAdvertiser; phone finds the PC
 - [ ] M4 Playback - App boots, ConsentDialog, StreamPlayer shows phone video
 - [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
@@ -68,6 +68,10 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
+- Certificate key - ECDSA P-256, CN fixed, valid 1 year, new per run - RSA (slower, bigger handshake)
+- Consent API - ReceiverSession raises ConsentRequested(ConsentRequest); UI calls Allow or Deny; Decision cancels if the phone leaves - a Func returning Task<bool> (cannot notice a phone that left)
+- Session end - Ended(Exception?) event plus RunAsync Task; Stop() sends Bye when accepted - Stop returning a Task
+- Busy server - second phone gets TLS, then Reject, then a bounded wait for the phone to close - Reject before TLS (impossible, Reject is a TLS frame)
 
 ## Files (thing - what does)
 
@@ -95,9 +99,10 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/InputMessage.cs - Pointer, Scroll, Nav records; encode to frame payload (u16 and i16 big-endian)
 - Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; null outside it; wheel notch → Scroll dy
 - Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
-- Net/TlsCertificate.cs - per-run self-signed cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
-- Net/ReceiverServer.cs - TcpListener accept loop; `Encrypted` option: SslStream (TLS 1.3) when on, plain NetworkStream when off; exposes Port and Encrypted; one session at a time, extra clients get Reject
-- Net/ReceiverSession.cs - one connection: read Hello, raise ConsentRequested(name, code; null code = plaintext) and await Allow or Deny, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye; SendInput(InputMessage) works only after Accept, over TLS, and when Hello `input` is true; raises Ended
+- Net/TlsCertificate.cs - per-run self-signed ECDSA cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
+- Net/ConsentRequest.cs - phone name, pairing code (null = plaintext), Allow, Deny; Decision task cancels if the phone leaves
+- Net/ReceiverServer.cs - TcpListener accept loop; SslStream (TLS 1.3) handshake with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject. M7 adds the `Encrypted` option and plain NetworkStream
+- Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() sends Bye; writes go through one lock; raises Ended. M6 adds SendInput(InputMessage): only after Accept, over TLS, and when Hello `input` is true
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan
 
 ### src/ScreenShare.App (WinUI 3)
@@ -120,7 +125,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - PairingCodeTests.cs - PROTOCOL.md test vector, other cert, leading zeros, wrong lengths
 - HelloMessageTests.cs - spec shape, round trip, limits, every invalid field, broken JSON
 - FrameQueueTests.cs - drop-until-IDR behavior
-- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video; SendInput reaches the phone only when Hello `input` is true
+- FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
+- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
 - PlainTransportTests.cs - loopback without TLS: Hello → consent (null code) → Accept → Video; SendInput refused; TLS client against a plaintext listener fails cleanly
@@ -140,4 +146,6 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Encryption toggle - changes the listener port; only switch while Waiting; never touch it mid-session
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual
 - FrameQueue - SingleWriter: call Offer from the session read loop only; KeyframeRequested fires on that thread, so queue the RequestKeyframe send instead of awaiting inside the handler
-- Frame writes - FrameCodec.WriteAsync is one write per frame but not thread-safe; ReceiverSession must serialize its sends (SslStream rejects concurrent writes)
+- Frame writes - FrameCodec.WriteAsync is one write per frame but not thread-safe; ReceiverSession.SendAsync holds a lock for every send (SslStream rejects concurrent writes); use it for new frame types too
+- Close after Reject - closing with unread data from the phone can reset the connection and lose the Reject; ReceiverServer waits (2 s) for the phone to close
+- SessionStarted - attach ConsentRequested and Ended inside the handler; the session starts right after it returns
