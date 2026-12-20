@@ -13,6 +13,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M3 Discovery - DnsSdAdvertiser; phone finds the PC
 - [ ] M4 Playback - App boots, ConsentDialog, StreamPlayer shows phone video
 - [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
+- [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle; tests green (needs M2 and M4 first)
 
 ## Rules
 
@@ -36,6 +37,8 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → FrameQueue → MediaStreamSource (Media Foundation decode) → MediaPlayerElement
 
+Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → PointerMapper → InputMessage → ReceiverSession → SslStream → phone
+
 ## Commands
 
 - Test - `dotnet test --project tests/ScreenShare.Core.Tests/ScreenShare.Core.Tests.csproj -c Release`
@@ -53,6 +56,11 @@ phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → F
 - Consent UI - ContentDialog - custom window
 - Fullscreen - AppWindow presenter FullScreen - custom
 - Pairing - 6-digit code shown on both screens, nothing persisted - saved pairing (later)
+- Mouse capture - WinUI pointer events on the player (PointerPressed, Moved, Released, WheelChanged; CapturePointer while a button is down) - Raw Input or low-level mouse hook (global, not needed)
+- Input transport - Pointer, Scroll, Nav frames on the existing TLS socket - second connection, Wi-Fi ADB (phone side uses an AccessibilityService, see 1414)
+- Letterbox mapping - PointerMapper maps against the video rectangle inside the element (Uniform stretch); clicks on the bars are ignored - map against the whole element
+- Control consent - Control toggle on the PC, default off, usable only when Hello `input` is true - control always on when the phone allows it
+- Move rate - one Move per 16 ms at most - every mouse sample
 
 ## Files (thing - what does)
 
@@ -74,11 +82,13 @@ phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → F
 - ScreenShare.Core.csproj - class library, no UI references
 - Protocol/FrameType.cs - enum of frame types from PROTOCOL.md
 - Protocol/FrameCodec.cs - reads and writes frames on a Stream (BinaryPrimitives, ReadExactlyAsync); enforces 8 MiB cap
-- Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; validates proto, size, fps, nonce
+- Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; validates proto, size, fps, nonce; optional `input` flag, default false
+- Protocol/InputMessage.cs - Pointer, Scroll, Nav records; encode to frame payload (u16 and i16 big-endian)
+- Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; null outside it; wheel notch → Scroll dy
 - Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
 - Net/TlsCertificate.cs - per-run self-signed cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
 - Net/ReceiverServer.cs - TcpListener + SslStream (TLS 1.3) accept loop; exposes Port; one session at a time, extra clients get Reject
-- Net/ReceiverSession.cs - one connection: read Hello, raise ConsentRequested(name, code) and await Allow or Deny, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye; raises Ended
+- Net/ReceiverSession.cs - one connection: read Hello, raise ConsentRequested(name, code) and await Allow or Deny, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye; SendInput(InputMessage) works only after Accept and when Hello `input` is true; raises Ended
 - Playback/FrameQueue.cs - bounded Channel of Video frames; when full, drops until next IDR and signals a keyframe request
 
 ### src/ScreenShare.App (WinUI 3)
@@ -87,8 +97,9 @@ phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → F
 - app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit
-- MainWindow.xaml, MainWindow.xaml.cs - hosts MediaPlayerElement without transport controls plus status text; F11 and double-click toggle fullscreen
-- ViewModels/MainViewModel.cs - UI state (Waiting, Consent, Streaming, Error), PC name, Stop and ToggleFullscreen commands
+- MainWindow.xaml, MainWindow.xaml.cs - hosts MediaPlayerElement without transport controls plus status text and Control toggle; F11 toggles fullscreen, double-click too while control is off
+- ViewModels/MainViewModel.cs - UI state (Waiting, Consent, Streaming, Error), PC name, Stop and ToggleFullscreen commands; ControlAvailable (from Hello) and ControlEnabled
+- Input/PointerCapture.cs - attaches to the player; left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback); deregisters on exit
 - Playback/StreamPlayer.cs - MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; resets on new session
@@ -99,7 +110,9 @@ phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → F
 - FrameCodecTests.cs - round trip, oversize, truncated
 - PairingCodeTests.cs - PROTOCOL.md test vector
 - FrameQueueTests.cs - drop-until-IDR behavior
-- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video
+- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video; SendInput reaches the phone only when Hello `input` is true
+- InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
+- PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
 
 ## Gotchas
 
@@ -109,3 +122,7 @@ phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → F
 - H.264 - SPS and PPS arrive in-band before each IDR; no separate config frame
 - Publish - WinUI 3 gives folder output only; single-file EXE unsupported
 - Platform - always pass `-p:Platform=x64` for App
+- Pointer capture - call CapturePointer on press so Up still arrives outside the player; send Up on PointerCaptureLost
+- Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
+- Double-click - fullscreen gesture would also tap the phone; off while control is on
+- Rotation - phone letterboxes after rotation; mapping assumes the frame is the whole screen, so taps land wrong (v1)

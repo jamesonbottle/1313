@@ -17,13 +17,17 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 | 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 access unit |
 | 05 | RequestKeyframe | PC → phone | empty |
 | 06 | Bye | either | empty |
+| 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
+| 08 | Scroll | PC → phone | `x u16 BE` + `y u16 BE` + `dy i16 BE` |
+| 09 | Nav | PC → phone | `action u8` |
 | 10-1F | reserved | - | audio, later |
 
 ## Hello JSON
 
-- Shape - `{"proto":1,"name":"Pixel 9","width":1920,"height":1080,"fps":30,"nonce":"<32 hex chars>"}`
+- Shape - `{"proto":1,"name":"Pixel 9","width":1920,"height":1080,"fps":30,"input":false,"nonce":"<32 hex chars>"}`
 - name - phone display name shown in the consent dialog
 - width, height, fps - fixed for the whole session
+- input - optional, absent = false; true only when the phone user allowed PC control and the input service is running
 - nonce - 16 random bytes from the phone, hex encoded
 
 ## Pairing code
@@ -50,8 +54,19 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
 - Timestamps - ptsUs = microseconds since the first frame, monotonic
 
+## Input control
+
+- When - only after Accept and only if Hello `input` was true; otherwise the phone ignores 07-09
+- Coordinates - u16 normalized over the video frame, 0 = left or top, 65535 = right or bottom; phone scales to display pixels
+- Pointer actions - 0 Down, 1 Move, 2 Up; one touch point; PC sends Up when the session or the pointer is lost
+- Scroll - swipe from (x, y) by dy; dy is a signed fraction of height on the same 65535 scale; dy > 0 = finger moves down; PC chooses the distance
+- Nav actions - 0 Back, 1 Home, 2 Recents
+- Mouse mapping - left button = Pointer, wheel = Scroll, right button = Back, middle button = Home, X1 button = Recents
+- Stop - phone user can turn control off any time; phone then drops 07-09 and does not end the session
+
 ## Not in v1
 
-- Audio, input control, recording, internet relay
+- Audio, recording, internet relay
+- Keyboard input, multi-touch, hover
 - Saved pairing, trusted devices
 - Resize or rotation renegotiation

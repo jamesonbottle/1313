@@ -2,7 +2,7 @@
 
 Windows half of a local screen share: Android phone → Windows PC over the regular LAN.
 
-- What - receives, decodes and shows the phone's screen
+- What - receives, decodes and shows the phone's screen; optional mouse control of the phone
 - Sender - https://github.com/jamesonbottle/1414
 - Requires - Windows 11 24H2+, .NET 11 SDK
 - Build and test - CLAUDE.md > Commands
