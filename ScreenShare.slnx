@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ScreenShare.Core/ScreenShare.Core.csproj" />
+    <Project Path="src/ScreenShare.App/ScreenShare.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ScreenShare.Core.Tests/ScreenShare.Core.Tests.csproj" />
+  </Folder>
+</Solution>

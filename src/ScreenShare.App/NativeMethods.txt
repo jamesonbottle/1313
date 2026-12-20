@@ -1,0 +1,4 @@
+DnsServiceRegister
+DnsServiceDeRegister
+DnsServiceConstructInstance
+DnsServiceFreeInstance

@@ -1,0 +1,111 @@
+# ScreenShare Receiver (Windows) - CLAUDE.md
+
+Receiver half of a local screen share: Android phone → Windows PC over the regular LAN (TCP + TLS). Not Miracast.
+Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (identical in both repos; edit both together).
+
+## Status (update every session)
+
+- State - scaffold only; every .cs, .xaml and app.manifest is an empty placeholder; CI is red until code lands (expected)
+- Untested - config files were written without a .NET SDK; first CI run may need fixes
+- Next - M1
+- [ ] M1 Protocol - FrameType, FrameCodec, HelloMessage, PairingCode, FrameQueue + tests green
+- [ ] M2 Session - TlsCertificate, ReceiverServer, ReceiverSession, loopback test with fake phone
+- [ ] M3 Discovery - DnsSdAdvertiser; phone finds the PC
+- [ ] M4 Playback - App boots, ConsentDialog, StreamPlayer shows phone video
+- [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
+
+## Rules
+
+- Platform first - before writing any file, check whether Windows or .NET already ships the thing; log the choice under Decisions
+- One file = one thing; small files; no DI container; no logging framework
+- Docs style - "thing - what does"; no prose
+- Any file added, moved, removed or redefined → update Files below in the same commit
+- Core has no WinUI or WinRT references; WinRT and Win32 live only in App
+- Packages - add with `dotnet add package` so versions come from NuGet, never from memory
+
+## Stack
+
+- Language - C# latest, .NET 11 (Core `net11.0`; App `net11.0-windows10.0.26100.0`)
+- OS - Windows 11 24H2+ only
+- UI - WinUI 3 via Windows App SDK 2.7.0; unpackaged, self-contained; x64 + ARM64
+- MVVM - CommunityToolkit.Mvvm
+- Win32 - CsWin32 source generator (`NativeMethods.txt`)
+- Tests - xunit.v3 on Microsoft.Testing.Platform (selected in `global.json`)
+
+## Pipeline
+
+phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → FrameQueue → MediaStreamSource (Media Foundation decode) → MediaPlayerElement
+
+## Commands
+
+- Test - `dotnet test --project tests/ScreenShare.Core.Tests/ScreenShare.Core.Tests.csproj -c Release`
+- Build - `dotnet build src/ScreenShare.App/ScreenShare.App.csproj -c Release -p:Platform=x64`
+- Publish - `dotnet publish src/ScreenShare.App/ScreenShare.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained -o artifacts/app`
+
+## Decisions (need - used - rejected)
+
+- Connection - TcpListener + SslStream, TLS 1.3 - Miracast (user requires regular connection); WinRT StreamSocketListener (client-side TLS only)
+- Discovery - Win32 DnsServiceRegister via CsWin32 - DnssdServiceInstance (needs a WinRT StreamSocketListener)
+- Decode and render - MediaStreamSource + MediaPlayer with RealTimePlayback + MediaPlayerElement (Media Foundation inside) - hand-rolled IMFTransform, only if latency is unacceptable
+- Frame buffering - System.Threading.Channels - custom queue
+- JSON - System.Text.Json - none
+- TLS cert - CertificateRequest self-signed per run - none
+- Consent UI - ContentDialog - custom window
+- Fullscreen - AppWindow presenter FullScreen - custom
+- Pairing - 6-digit code shown on both screens, nothing persisted - saved pairing (later)
+
+## Files (thing - what does)
+
+### Root
+
+- CLAUDE.md - this file; resume point for any session
+- README.md - one-screen intro
+- .gitignore - ignores bin, obj, .vs, artifacts, user files
+- .editorconfig - LF, 4-space C#, 2-space XML and JSON
+- global.json - pins .NET 11 SDK; selects Microsoft.Testing.Platform for `dotnet test`
+- Directory.Build.props - shared Nullable, ImplicitUsings; warnings-as-errors on CI
+- Directory.Packages.props - central NuGet versions
+- ScreenShare.slnx - solution for IDEs; CI builds projects directly
+- docs/PROTOCOL.md - wire spec shared with 1414
+- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, upload artifact
+
+### src/ScreenShare.Core (platform-neutral, testable anywhere)
+
+- ScreenShare.Core.csproj - class library, no UI references
+- Protocol/FrameType.cs - enum of frame types from PROTOCOL.md
+- Protocol/FrameCodec.cs - reads and writes frames on a Stream (BinaryPrimitives, ReadExactlyAsync); enforces 8 MiB cap
+- Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; validates proto, size, fps, nonce
+- Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
+- Net/TlsCertificate.cs - per-run self-signed cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
+- Net/ReceiverServer.cs - TcpListener + SslStream (TLS 1.3) accept loop; exposes Port; one session at a time, extra clients get Reject
+- Net/ReceiverSession.cs - one connection: read Hello, raise ConsentRequested(name, code) and await Allow or Deny, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye; raises Ended
+- Playback/FrameQueue.cs - bounded Channel of Video frames; when full, drops until next IDR and signals a keyframe request
+
+### src/ScreenShare.App (WinUI 3)
+
+- ScreenShare.App.csproj - WinExe, WinUI, unpackaged, self-contained, references Core
+- app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
+- NativeMethods.txt - CsWin32 API list for DNS-SD
+- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit
+- MainWindow.xaml, MainWindow.xaml.cs - hosts MediaPlayerElement without transport controls plus status text; F11 and double-click toggle fullscreen
+- ViewModels/MainViewModel.cs - UI state (Waiting, Consent, Streaming, Error), PC name, Stop and ToggleFullscreen commands
+- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny
+- Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback); deregisters on exit
+- Playback/StreamPlayer.cs - MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; resets on new session
+
+### tests/ScreenShare.Core.Tests
+
+- ScreenShare.Core.Tests.csproj - xunit.v3 test exe, references Core
+- FrameCodecTests.cs - round trip, oversize, truncated
+- PairingCodeTests.cs - PROTOCOL.md test vector
+- FrameQueueTests.cs - drop-until-IDR behavior
+- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video
+
+## Gotchas
+
+- SslStream server - ephemeral self-signed keys fail on Schannel; export PFX and re-import
+- Firewall - first listen prompts Windows Firewall; allow Private networks
+- DnsServiceRegister - async; registration ends with the process
+- H.264 - SPS and PPS arrive in-band before each IDR; no separate config frame
+- Publish - WinUI 3 gives folder output only; single-file EXE unsupported
+- Platform - always pass `-p:Platform=x64` for App
