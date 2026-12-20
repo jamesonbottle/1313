@@ -5,7 +5,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Roles - PC listens and advertises; phone connects and sends video
 - Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; TXT `tls` = `1` or `0`
 - Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only per Encryption toggle
-- Frame - `type u8 | length u32 big-endian | payload`; payload over 8 MiB = protocol error, close socket
+- Frame - `type u8 | length u32 big-endian | payload`; payload over 8 MiB, unknown or reserved type = protocol error, close socket
 
 ## Frame types
 
@@ -27,6 +27,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Shape - `{"proto":1,"name":"Pixel 9","width":1920,"height":1080,"fps":30,"input":false,"nonce":"<32 hex chars>"}`
 - name - phone display name shown in the consent dialog
 - width, height, fps - fixed for the whole session
+- Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
 - input - optional, absent = false; true only when the phone user allowed PC control, the input service is running and the link is TLS
 - nonce - 16 random bytes from the phone, hex encoded
 
@@ -61,6 +62,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 ## Video format
 
 - Codec - H.264, Annex B byte stream, one access unit per Video frame
+- Payload - 8-byte ptsUs, then at least 1 byte of access unit; shorter = protocol error
 - Parameter sets - SPS and PPS prepended to every IDR frame
 - Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
 - Timestamps - ptsUs = microseconds since the first frame, monotonic
