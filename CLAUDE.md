@@ -5,11 +5,11 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 green on CI; M2 code and tests written (Core Net); App, Input, .xaml, app.manifest still empty placeholders; CI stays red at Publish until App code lands (expected)
-- Untested - M2 tests have not run yet (no .NET SDK in the authoring sandbox; CI is the only runner); config files other than Core and Tests are unproven
-- Next - read the CI run for M2, fix until Core tests are green, tick M2, then M3
+- State - M1 and M2 green on CI (100 Core tests); App, Input, .xaml, app.manifest still empty placeholders; CI stays red at Publish until App code lands (expected: WMC9999 "Root element is missing" on the empty .xaml files)
+- Untested - no .NET SDK in the authoring sandbox, CI is the only runner; App project config (csproj, CsWin32, manifest) is unproven
+- Next - M3 DnsSdAdvertiser (App); phone side is 1414 M3
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
-- [ ] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (written, awaiting green CI)
+- [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [ ] M3 Discovery - DnsSdAdvertiser; phone finds the PC
 - [ ] M4 Playback - App boots, ConsentDialog, StreamPlayer shows phone video
 - [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
