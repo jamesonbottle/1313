@@ -2,6 +2,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using ScreenShare.App.Input;
 using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.App.Views;
@@ -14,11 +15,13 @@ public sealed partial class MainWindow : Window
     private Task _dialogClosed = Task.CompletedTask;
     private ReceiverSession? _playingSession;
     private StreamPlayer? _player;
+    private readonly PointerCapture _capture;
 
     public MainWindow(MainViewModel viewModel)
     {
         ViewModel = viewModel;
         InitializeComponent();
+        _capture = new PointerCapture(Video);
     }
 
     public MainViewModel ViewModel { get; }
@@ -59,6 +62,11 @@ public sealed partial class MainWindow : Window
         Video.SetMediaPlayer(player.Player);
         Video.Visibility = Visibility.Visible;
         StopButton.Visibility = Visibility.Visible;
+
+        // Control is off at every session start and offered only when the phone allowed it.
+        ControlSwitch.IsOn = false;
+        ControlSwitch.Visibility = hello.Input ? Visibility.Visible : Visibility.Collapsed;
+        _capture.Attach(session, hello.Width, hello.Height);
         Info.Visibility = Visibility.Collapsed;
     }
 
@@ -83,8 +91,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // M6: ignore while Control is on, the second tap would also reach the phone.
-    private void OnVideoDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ToggleFullscreen();
+    // Ignored while Control is on: the double click is also two taps on the phone.
+    private void OnVideoDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (!ControlSwitch.IsOn)
+        {
+            ToggleFullscreen();
+        }
+    }
+
+    private void OnControlToggled(object sender, RoutedEventArgs e) => _capture.Enabled = ControlSwitch.IsOn;
 
     // Stop sends Bye; Ended then returns the window to waiting.
     private void OnStopClick(object sender, RoutedEventArgs e) => _playingSession?.Stop();
@@ -105,6 +121,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        _capture.Detach();
+        ControlSwitch.IsOn = false;
+        ControlSwitch.Visibility = Visibility.Collapsed;
         Video.SetMediaPlayer(null);
         Video.Visibility = Visibility.Collapsed;
         Badge.Visibility = Visibility.Collapsed;

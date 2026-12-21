@@ -37,6 +37,16 @@
             VerticalAlignment="Bottom"
             Opacity="0.5"
             Visibility="Collapsed" />
+        <ToggleSwitch
+            x:Name="ControlSwitch"
+            Margin="8,8,80,8"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            OffContent="Control off"
+            OnContent="Control on"
+            Opacity="0.8"
+            Toggled="OnControlToggled"
+            Visibility="Collapsed" />
         <Button
             x:Name="StopButton"
             Margin="8"

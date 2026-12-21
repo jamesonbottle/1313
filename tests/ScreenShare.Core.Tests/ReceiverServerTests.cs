@@ -41,10 +41,11 @@ public class ReceiverServerTests : IAsyncLifetime
         await _sessions.Reader.ReadAsync(Ct).AsTask().WaitAsync(Timeout, Ct);
 
     // Connects, sends Hello and waits until the PC asks for consent.
-    private async Task<(FakePhone Phone, Tracked Session, ConsentRequest Request)> PhoneAskingForConsentAsync()
+    private async Task<(FakePhone Phone, Tracked Session, ConsentRequest Request)> PhoneAskingForConsentAsync(
+        bool input = false)
     {
         var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
-        await phone.SendHelloAsync(NewHello());
+        await phone.SendHelloAsync(NewHello(input));
         var session = await NextSessionAsync();
         var request = await session.Consent.Task.WaitAsync(Timeout, Ct);
         return (phone, session, request);
@@ -182,6 +183,55 @@ public class ReceiverServerTests : IAsyncLifetime
 
         Assert.Equal(FrameType.Bye, (await phone.ReadAsync()).Type);
         Assert.Null(await session.Ended.Task.WaitAsync(Timeout, Ct));
+    }
+
+    [Fact]
+    public async Task SendInput_ReachesPhone_InOrder_WhenHelloAllowsInput()
+    {
+        var (phone, session, request) = await PhoneAskingForConsentAsync(input: true);
+        using var _ = phone;
+        request.Allow();
+        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
+
+        Assert.True(session.Session.SendInput(new PointerMessage(PointerAction.Down, 1, 2)));
+        Assert.True(session.Session.SendInput(new ScrollMessage(3, 4, -5)));
+        Assert.True(session.Session.SendInput(new NavMessage(NavAction.Home)));
+
+        var pointer = await phone.ReadAsync();
+        Assert.Equal(FrameType.Pointer, pointer.Type);
+        Assert.Equal(new byte[] { 0, 0, 1, 0, 2 }, pointer.Payload);
+        var scroll = await phone.ReadAsync();
+        Assert.Equal(FrameType.Scroll, scroll.Type);
+        Assert.Equal(new byte[] { 0, 3, 0, 4, 0xFF, 0xFB }, scroll.Payload);
+        var nav = await phone.ReadAsync();
+        Assert.Equal(FrameType.Nav, nav.Type);
+        Assert.Equal(new byte[] { 1 }, nav.Payload);
+    }
+
+    [Fact]
+    public async Task SendInput_Refused_WhenHelloInputIsFalse()
+    {
+        var (phone, session, request) = await PhoneAskingForConsentAsync(input: false);
+        using var _ = phone;
+        request.Allow();
+        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
+
+        Assert.False(session.Session.SendInput(new NavMessage(NavAction.Back)));
+
+        session.Session.Stop();
+        Assert.Equal(FrameType.Bye, (await phone.ReadAsync()).Type);
+    }
+
+    [Fact]
+    public async Task SendInput_Refused_BeforeAccept()
+    {
+        var (phone, session, request) = await PhoneAskingForConsentAsync(input: true);
+        using var _ = phone;
+
+        Assert.False(session.Session.SendInput(new NavMessage(NavAction.Back)));
+
+        request.Deny();
+        Assert.Equal(FrameType.Reject, (await phone.ReadAsync()).Type);
     }
 
     // Per-session probes: the first consent request and the end of the session.

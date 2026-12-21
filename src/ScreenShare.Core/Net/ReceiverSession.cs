@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
 
@@ -14,6 +15,9 @@ public sealed class ReceiverSession
     private readonly byte[] _certSha256;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
+    private readonly Channel<InputMessage> _input =
+        Channel.CreateUnbounded<InputMessage>(new UnboundedChannelOptions { SingleReader = true });
+    private Task _inputPump = Task.CompletedTask;
     private bool _keyframeRequestPending;
     private int _started;
 
@@ -32,6 +36,12 @@ public sealed class ReceiverSession
     public HelloMessage? Hello { get; private set; }
 
     public bool Accepted { get; private set; }
+
+    // Control frames may be sent only after Accept, and only if the phone allowed control.
+    public bool InputAllowed => Accepted && Hello is { Input: true };
+
+    // Queues a control frame; frames go out in the order queued. false = refused or session over.
+    public bool SendInput(InputMessage message) => InputAllowed && _input.Writer.TryWrite(message);
 
     // Raised once, after Hello. With no subscriber the phone is rejected.
     public event Action<ConsentRequest>? ConsentRequested;
@@ -71,6 +81,8 @@ public sealed class ReceiverSession
                 await TrySayByeAsync();
             }
 
+            _input.Writer.TryComplete();
+            await _inputPump;
             Frames.Complete();
             try
             {
@@ -128,6 +140,7 @@ public sealed class ReceiverSession
 
         await SendAsync(FrameType.Accept, ReadOnlyMemory<byte>.Empty, ct);
         Accepted = true;
+        _inputPump = PumpInputAsync(ct);
         await ReceiveLoopAsync(read, ct);
     }
 
@@ -186,6 +199,22 @@ public sealed class ReceiverSession
             }
 
             read = FrameCodec.ReadAsync(_stream, ct).AsTask();
+        }
+    }
+
+    // Sends queued control frames in order. Never throws: a broken link also ends the read loop.
+    private async Task PumpInputAsync(CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var message in _input.Reader.ReadAllAsync(ct))
+            {
+                await SendAsync(message.Type, message.ToPayload(), ct);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Session ended or the phone left.
         }
     }
 

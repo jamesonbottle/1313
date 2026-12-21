@@ -5,15 +5,15 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play; M5 PC side written (Stop button, F11, Esc, double-click fullscreen), CI not yet run
+- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play; M5 and M6 PC side written (Stop button, fullscreen, mouse control), CI not yet run
 - Untested - M4 with a real phone; latency; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M4 and M5 on devices (phone side M5 is already in 1414)
+- Next - CI green for M5 and M6; check M4, M5, M6 on devices; then M7
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
 - [ ] M4 Playback - StreamPlayer written, plays in CI; tick after a real phone's screen shows
 - [ ] M5 Polish - RequestKeyframe, Bye (in M2), Stop button, fullscreen written; tick after CI green and a device check
-- [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle; tests green (needs M2 and M4 first)
+- [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle written; tick after CI tests are green and a device check (phone side: 1414 M6)
 - [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI; PlainTransportTests green (needs M2 and M3 first)
 
 ## Rules
@@ -118,9 +118,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
 - App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. M7 rebuilds ReceiverServer and re-registers on encryption toggle
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button; M6 Control toggle; M7 Encryption toggle and Unencrypted badge
-- ViewModels/MainViewModel.cs - PC name, status text, port. M6 ControlAvailable, ControlEnabled; M7 EncryptionEnabled, default true
-- Input/PointerCapture.cs - attaches to the player; left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button; Control toggle (shown only when Hello `input` is true, off at every session start); M7 Encryption toggle and Unencrypted badge
+- ViewModels/MainViewModel.cs - PC name, status text, port. M7 EncryptionEnabled, default true
+- Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. M7 adds the unencrypted warning
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
 - Playback/StreamPlayer.cs - one per session: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed
