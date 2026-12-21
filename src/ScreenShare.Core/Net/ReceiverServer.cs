@@ -6,7 +6,7 @@ using ScreenShare.Core.Protocol;
 
 namespace ScreenShare.Core.Net;
 
-// Listens for phones, does the TLS 1.3 handshake, and hands each connection to a ReceiverSession.
+// Listens for phones, does the TLS 1.3 handshake (unless plaintext), and hands each connection to a ReceiverSession.
 // One session at a time: a second phone gets Reject and is closed.
 public sealed class ReceiverServer : IAsyncDisposable
 {
@@ -20,13 +20,17 @@ public sealed class ReceiverServer : IAsyncDisposable
     private int _busy;
 
     // port 0 = let the OS choose; read Port after Start.
-    public ReceiverServer(TlsCertificate certificate, int port = 0)
+    // encrypted false = plaintext frames straight on TCP (docs/PROTOCOL.md "Encryption toggle").
+    public ReceiverServer(TlsCertificate certificate, int port = 0, bool encrypted = true)
     {
         _certificate = certificate;
+        Encrypted = encrypted;
         _listener = TcpListener.Create(port);
     }
 
     public int Port => ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+
+    public bool Encrypted { get; }
 
     // Raised before the session runs; attach ConsentRequested and Ended here.
     public event Action<ReceiverSession>? SessionStarted;
@@ -75,18 +79,23 @@ public sealed class ReceiverServer : IAsyncDisposable
             try
             {
                 client.NoDelay = true;
-                var ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
-                await HandshakeAsync(ssl, ct);
+                Stream stream = client.GetStream();
+                if (Encrypted)
+                {
+                    var ssl = new SslStream(stream, leaveInnerStreamOpen: false);
+                    await HandshakeAsync(ssl, ct);
+                    stream = ssl;
+                }
 
                 if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
                 {
-                    await RejectBusyAsync(ssl, ct);
+                    await RejectBusyAsync(stream, ct);
                     return;
                 }
 
                 try
                 {
-                    var session = new ReceiverSession(ssl, _certificate.Sha256);
+                    var session = new ReceiverSession(stream, Encrypted ? _certificate.Sha256 : null);
                     SessionStarted?.Invoke(session);
                     await session.RunAsync(ct);
                 }
@@ -102,9 +111,9 @@ public sealed class ReceiverServer : IAsyncDisposable
         }
     }
 
-    private static async Task RejectBusyAsync(SslStream ssl, CancellationToken ct)
+    private static async Task RejectBusyAsync(Stream stream, CancellationToken ct)
     {
-        await FrameCodec.WriteAsync(ssl, FrameType.Reject, ReadOnlyMemory<byte>.Empty, ct);
+        await FrameCodec.WriteAsync(stream, FrameType.Reject, ReadOnlyMemory<byte>.Empty, ct);
 
         // Closing with the phone's Hello still unread can reset the connection before it reads Reject,
         // so wait for the phone to close first (bounded).
@@ -113,7 +122,7 @@ public sealed class ReceiverServer : IAsyncDisposable
         try
         {
             var buffer = new byte[256];
-            while (await ssl.ReadAsync(buffer, drain.Token) > 0)
+            while (await stream.ReadAsync(buffer, drain.Token) > 0)
             {
             }
         }
@@ -122,7 +131,7 @@ public sealed class ReceiverServer : IAsyncDisposable
             // Phone closed abruptly or did not close in time.
         }
 
-        await ssl.DisposeAsync();
+        await stream.DisposeAsync();
     }
 
     private async Task HandshakeAsync(SslStream ssl, CancellationToken ct)

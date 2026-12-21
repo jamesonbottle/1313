@@ -108,8 +108,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
 - Net/TlsCertificate.cs - per-run self-signed ECDSA cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
 - Net/ConsentRequest.cs - phone name, pairing code (null = plaintext), Allow, Deny; Decision task cancels if the phone leaves
-- Net/ReceiverServer.cs - TcpListener accept loop; SslStream (TLS 1.3) handshake with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject. M7 adds the `Encrypted` option and plain NetworkStream
-- Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() sends Bye; writes go through one lock; raises Ended. M6 adds SendInput(InputMessage): only after Accept, over TLS, and when Hello `input` is true
+- Net/ReceiverServer.cs - TcpListener accept loop; SslStream (TLS 1.3) handshake with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject. `encrypted: false` uses the plain NetworkStream
+- Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() sends Bye; writes go through one lock; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests
 
 ### src/ScreenShare.App (WinUI 3)
@@ -118,11 +118,11 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
-- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. M7 rebuilds ReceiverServer and re-registers on encryption toggle
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); M7 Encryption toggle and Unencrypted badge
-- ViewModels/MainViewModel.cs - PC name, status text, port. M7 EncryptionEnabled, default true
+- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. rebuilds ReceiverServer and re-registers on encryption toggle
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
+- ViewModels/MainViewModel.cs - PC name, status text, port. EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
-- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. M7 adds the unencrypted warning
+- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
 - Playback/StreamPlayer.cs - one per session: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed; samples get the PC clock as timestamp (not the phone's ptsUs), a duration of 1/fps and KeyFrame on IDR; Pulled counts samples given to the decoder
 

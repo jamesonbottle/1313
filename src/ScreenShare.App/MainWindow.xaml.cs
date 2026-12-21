@@ -27,14 +27,25 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
+    // The user flipped the encryption switch; App restarts the listener.
+    public event Action<bool>? EncryptionChanged;
+
+    public bool CanToggleEncryption { set => EncryptionSwitch.IsEnabled = value; }
+
+    private void OnEncryptionToggled(object sender, RoutedEventArgs e) =>
+        EncryptionChanged?.Invoke(((ToggleSwitch)sender).IsOn);
+
     // Called on a thread-pool thread, right before the session runs.
     public void Attach(ReceiverSession session)
     {
+        // No switching while a session runs.
+        DispatcherQueue.TryEnqueue(() => CanToggleEncryption = false);
         session.ConsentRequested += request => DispatcherQueue.TryEnqueue(() => _ = AskAsync(session, request));
         session.Ended += _ => DispatcherQueue.TryEnqueue(() =>
         {
             StopPlayback(session);
             ViewModel.ShowWaiting();
+            CanToggleEncryption = true;
         });
     }
 

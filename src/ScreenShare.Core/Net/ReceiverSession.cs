@@ -12,7 +12,7 @@ public sealed class ReceiverSession
     private static readonly TimeSpan ByeTimeout = TimeSpan.FromSeconds(1);
 
     private readonly Stream _stream;
-    private readonly byte[] _certSha256;
+    private readonly byte[]? _certSha256;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<InputMessage> _input =
@@ -21,7 +21,8 @@ public sealed class ReceiverSession
     private bool _keyframeRequestPending;
     private int _started;
 
-    public ReceiverSession(Stream stream, byte[] certSha256)
+    // certSha256 null = plaintext link: no pairing code, no input control.
+    public ReceiverSession(Stream stream, byte[]? certSha256)
     {
         _stream = stream;
         _certSha256 = certSha256;
@@ -37,8 +38,10 @@ public sealed class ReceiverSession
 
     public bool Accepted { get; private set; }
 
-    // Control frames may be sent only after Accept, and only if the phone allowed control.
-    public bool InputAllowed => Accepted && Hello is { Input: true };
+    public bool Encrypted => _certSha256 is not null;
+
+    // Control frames may be sent only after Accept, over TLS, and only if the phone allowed control.
+    public bool InputAllowed => Accepted && Encrypted && Hello is { Input: true };
 
     // Queues a control frame; frames go out in the order queued. false = refused or session over.
     public bool SendInput(InputMessage message) => InputAllowed && _input.Writer.TryWrite(message);
@@ -106,7 +109,8 @@ public sealed class ReceiverSession
         }
 
         Hello = hello;
-        var request = new ConsentRequest(hello.Name, PairingCode.Compute(_certSha256, hello.Nonce));
+        var code = _certSha256 is null ? null : PairingCode.Compute(_certSha256, hello.Nonce);
+        var request = new ConsentRequest(hello.Name, code);
         var handler = ConsentRequested;
         if (handler is null)
         {

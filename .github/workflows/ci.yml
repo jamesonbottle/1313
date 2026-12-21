@@ -50,7 +50,7 @@ jobs:
         run: |
           $debug = '${{ github.ref_name }}' -eq 'debug'
           $tag = if ($debug) { "debug-${{ github.run_number }}" } else { "build-${{ github.run_number }}" }
-          $flags = if ($debug) { @('--prerelease') } else { @() }
+          $flags = @(if ($debug) { '--prerelease' })
           Compress-Archive -Path artifacts/app/* -DestinationPath screenshare-receiver-win-x64.zip
           gh release create $tag screenshare-receiver-win-x64.zip @flags `
             --target ${{ github.sha }} `

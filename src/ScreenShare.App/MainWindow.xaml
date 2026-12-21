@@ -28,7 +28,23 @@
                 HorizontalAlignment="Center"
                 Opacity="0.6"
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+            <ToggleSwitch
+                x:Name="EncryptionSwitch"
+                HorizontalAlignment="Center"
+                IsEnabled="False"
+                IsOn="True"
+                OffContent="Encryption off"
+                OnContent="Encryption on"
+                Toggled="OnEncryptionToggled" />
         </StackPanel>
+        <!-- Always visible while encryption is off, also over the video. -->
+        <TextBlock
+            Margin="8"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+            Text="Unencrypted"
+            Visibility="{x:Bind ViewModel.UnencryptedVisibility, Mode=OneWay}" />
         <!-- Stays visible over the video; also what the CI smoke test reads. -->
         <TextBlock
             x:Name="Badge"

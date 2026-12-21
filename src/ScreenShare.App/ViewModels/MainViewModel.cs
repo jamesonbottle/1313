@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Xaml;
 
 namespace ScreenShare.App.ViewModels;
 
@@ -9,7 +10,23 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
     private string _address = "";
     private int _port;
 
+    private bool _encryptionEnabled = true;
+
     public string PcName { get; } = pcName;
+
+    public bool EncryptionEnabled
+    {
+        get => _encryptionEnabled;
+        set
+        {
+            if (SetProperty(ref _encryptionEnabled, value))
+            {
+                OnPropertyChanged(nameof(UnencryptedVisibility));
+            }
+        }
+    }
+
+    public Visibility UnencryptedVisibility => _encryptionEnabled ? Visibility.Collapsed : Visibility.Visible;
 
     public string Status
     {

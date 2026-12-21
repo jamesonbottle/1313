@@ -11,6 +11,6 @@
     <StackPanel Spacing="12">
         <TextBlock x:Name="PhoneText" TextWrapping="Wrap" />
         <TextBlock x:Name="CodeText" HorizontalAlignment="Center" Style="{StaticResource DisplayTextBlockStyle}" />
-        <TextBlock TextWrapping="Wrap" Text="Allow only if the phone shows the same code." />
+        <TextBlock x:Name="HintText" TextWrapping="Wrap" Text="Allow only if the phone shows the same code." />
     </StackPanel>
 </ContentDialog>
