@@ -1,5 +1,7 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.App.Views;
@@ -56,8 +58,36 @@ public sealed partial class MainWindow : Window
         _playingSession = session;
         Video.SetMediaPlayer(player.Player);
         Video.Visibility = Visibility.Visible;
+        StopButton.Visibility = Visibility.Visible;
         Info.Visibility = Visibility.Collapsed;
     }
+
+    private void SetFullscreen(bool on) =>
+        AppWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
+
+    private void ToggleFullscreen() =>
+        SetFullscreen(AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen);
+
+    private void OnFullscreenKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        ToggleFullscreen();
+        args.Handled = true;
+    }
+
+    private void OnEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        {
+            SetFullscreen(false);
+            args.Handled = true;
+        }
+    }
+
+    // M6: ignore while Control is on, the second tap would also reach the phone.
+    private void OnVideoDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ToggleFullscreen();
+
+    // Stop sends Bye; Ended then returns the window to waiting.
+    private void OnStopClick(object sender, RoutedEventArgs e) => _playingSession?.Stop();
 
     private void ShowBadge(StreamPlayer player, string text)
     {
@@ -78,6 +108,8 @@ public sealed partial class MainWindow : Window
         Video.SetMediaPlayer(null);
         Video.Visibility = Visibility.Collapsed;
         Badge.Visibility = Visibility.Collapsed;
+        StopButton.Visibility = Visibility.Collapsed;
+        SetFullscreen(false);
         Info.Visibility = Visibility.Visible;
         _player?.Dispose();
         _player = null;
