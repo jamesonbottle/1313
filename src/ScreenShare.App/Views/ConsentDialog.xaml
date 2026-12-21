@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="ScreenShare.App.Views.ConsentDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}"
+    Title="Allow this phone?"
+    PrimaryButtonText="Allow"
+    CloseButtonText="Deny"
+    DefaultButton="Close">
+    <StackPanel Spacing="12">
+        <TextBlock x:Name="PhoneText" TextWrapping="Wrap" />
+        <TextBlock x:Name="CodeText" HorizontalAlignment="Center" Style="{StaticResource DisplayTextBlockStyle}" />
+        <TextBlock TextWrapping="Wrap" Text="Allow only if the phone shows the same code." />
+    </StackPanel>
+</ContentDialog>
