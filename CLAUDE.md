@@ -109,7 +109,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Net/ConsentRequest.cs - phone name, pairing code (null = plaintext), Allow, Deny; Decision task cancels if the phone leaves
 - Net/ReceiverServer.cs - TcpListener accept loop; SslStream (TLS 1.3) handshake with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject. M7 adds the `Encrypted` option and plain NetworkStream
 - Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() sends Bye; writes go through one lock; raises Ended. M6 adds SendInput(InputMessage): only after Accept, over TLS, and when Hello `input` is true
-- Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests
+- Playback/ClipRecorder.cs - debug aid: writes received video to `.h264` plus a `.csv` (arrival ms, pts, size, IDR) per frame; thread-safe
+- Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Tap hook sees every received sample
 
 ### src/ScreenShare.App (WinUI 3)
 
@@ -118,7 +119,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
 - App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. M7 rebuilds ReceiverServer and re-registers on encryption toggle
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); M7 Encryption toggle and Unencrypted badge
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button, Record 15 s button (saves a clip to Downloads); bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); M7 Encryption toggle and Unencrypted badge
 - ViewModels/MainViewModel.cs - PC name, status text, port. M7 EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. M7 adds the unencrypted warning
@@ -136,6 +137,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
+- ClipRecorderTests.cs - video bytes and csv lines match what was written; Write after Dispose is ignored
 - PlainTransportTests.cs - loopback without TLS: Hello → consent (null code) → Accept → Video; SendInput refused; TLS client against a plaintext listener fails cleanly
 
 ## Gotchas

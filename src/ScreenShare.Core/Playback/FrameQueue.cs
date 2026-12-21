@@ -18,6 +18,7 @@ public sealed class FrameQueue
     private long _bytes;
     private long _discarded;
     private long _keyframeRequests;
+    private volatile Action<VideoSample>? _tap;
 
     public FrameQueue(int capacity = DefaultCapacity)
     {
@@ -45,8 +46,16 @@ public sealed class FrameQueue
 
     public long KeyframeRequests => Interlocked.Read(ref _keyframeRequests);
 
+    // Debug hook: sees every received sample, before any dropping. Runs on the read loop; keep it fast.
+    public Action<VideoSample>? Tap
+    {
+        get => _tap;
+        set => _tap = value;
+    }
+
     public void Offer(VideoSample sample)
     {
+        _tap?.Invoke(sample);
         Interlocked.Increment(ref _received);
         Interlocked.Add(ref _bytes, sample.AccessUnit.Length);
 
