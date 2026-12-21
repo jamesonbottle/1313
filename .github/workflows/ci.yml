@@ -15,6 +15,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write # the release step; PRs from forks still get a read-only token
     steps:
       - uses: actions/checkout@v7
 
@@ -37,3 +39,17 @@ jobs:
         with:
           name: screenshare-receiver-win-x64
           path: artifacts/app
+
+      # Every green push to main becomes a release anyone can download without an account.
+      - name: Release
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "build-${{ github.run_number }}"
+          Compress-Archive -Path artifacts/app/* -DestinationPath screenshare-receiver-win-x64.zip
+          gh release create $tag screenshare-receiver-win-x64.zip `
+            --target ${{ github.sha }} `
+            --title "Receiver $tag" `
+            --notes "Windows receiver, x64, self-contained. Unzip and run ScreenShare.App.exe. Commit ${{ github.sha }}."
