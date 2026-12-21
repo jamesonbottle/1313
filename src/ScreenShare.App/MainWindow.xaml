@@ -37,6 +37,14 @@
             VerticalAlignment="Bottom"
             Opacity="0.5"
             Visibility="Collapsed" />
+        <!-- Live numbers to find where frames get lost; only while video plays. -->
+        <TextBlock
+            x:Name="Stats"
+            Margin="8"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Opacity="0.5"
+            Visibility="Collapsed" />
         <ToggleSwitch
             x:Name="ControlSwitch"
             Margin="8,8,80,8"

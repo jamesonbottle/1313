@@ -14,6 +14,10 @@ public sealed class FrameQueue
     // Decoding must start on an IDR, so a new queue waits for one.
     private bool _waitingForKeyframe = true;
     private bool _keyframeRequested;
+    private long _received;
+    private long _bytes;
+    private long _discarded;
+    private long _keyframeRequests;
 
     public FrameQueue(int capacity = DefaultCapacity)
     {
@@ -31,12 +35,26 @@ public sealed class FrameQueue
 
     public ChannelReader<VideoSample> Reader => _channel.Reader;
 
+    // Counters for the on-screen stats; written by the read loop, read from any thread.
+    public long Received => Interlocked.Read(ref _received);
+
+    public long Bytes => Interlocked.Read(ref _bytes);
+
+    // Frames not queued: waiting for an IDR after a drop, or the queue was full.
+    public long Discarded => Interlocked.Read(ref _discarded);
+
+    public long KeyframeRequests => Interlocked.Read(ref _keyframeRequests);
+
     public void Offer(VideoSample sample)
     {
+        Interlocked.Increment(ref _received);
+        Interlocked.Add(ref _bytes, sample.AccessUnit.Length);
+
         if (_waitingForKeyframe)
         {
             if (!ContainsIdr(sample.AccessUnit.Span))
             {
+                Interlocked.Increment(ref _discarded);
                 RequestKeyframeOnce();
                 return;
             }
@@ -47,6 +65,7 @@ public sealed class FrameQueue
 
         if (!_channel.Writer.TryWrite(sample))
         {
+            Interlocked.Increment(ref _discarded);
             _waitingForKeyframe = true;
             RequestKeyframeOnce();
         }
@@ -62,6 +81,7 @@ public sealed class FrameQueue
         }
 
         _keyframeRequested = true;
+        Interlocked.Increment(ref _keyframeRequests);
         KeyframeRequested?.Invoke();
     }
 

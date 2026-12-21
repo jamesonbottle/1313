@@ -15,6 +15,7 @@ public sealed class StreamPlayer : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly MediaSource _source;
     private bool _playing;
+    private long _pulled;
 
     public StreamPlayer(FrameQueue frames, int width, int height, int fps)
     {
@@ -51,6 +52,9 @@ public sealed class StreamPlayer : IDisposable
 
     public MediaPlayer Player { get; }
 
+    // Samples handed to the decoder so far, for the on-screen stats.
+    public long Pulled => Interlocked.Read(ref _pulled);
+
     // Raised once, when decoded video starts to advance.
     public event Action? Playing;
 
@@ -72,6 +76,7 @@ public sealed class StreamPlayer : IDisposable
             if (await _frames.Reader.WaitToReadAsync(_stop.Token) && _frames.Reader.TryRead(out var frame))
             {
                 request.Sample = ToSample(frame);
+                Interlocked.Increment(ref _pulled);
             }
 
             // Leaving Sample null ends the stream.

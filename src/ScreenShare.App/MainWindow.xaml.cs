@@ -16,6 +16,7 @@ public sealed partial class MainWindow : Window
     private ReceiverSession? _playingSession;
     private StreamPlayer? _player;
     private readonly PointerCapture _capture;
+    private DispatcherTimer? _statsTimer;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -67,7 +68,34 @@ public sealed partial class MainWindow : Window
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = hello.Input ? Visibility.Visible : Visibility.Collapsed;
         _capture.Attach(session, hello.Width, hello.Height);
+        StartStats(session, player);
         Info.Visibility = Visibility.Collapsed;
+    }
+
+    // Once a second: frames in from the phone, frames played, frames dropped, keyframe requests, bitrate.
+    private void StartStats(ReceiverSession session, StreamPlayer player)
+    {
+        long received = 0, pulled = 0, bytes = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) =>
+        {
+            var frames = session.Frames;
+            Stats.Text = $"in {frames.Received - received} fps · played {player.Pulled - pulled} fps · " +
+                $"{(frames.Bytes - bytes) * 8 / 1_000_000.0:0.0} Mbit/s · dropped {frames.Discarded} · key requests {frames.KeyframeRequests}";
+            received = frames.Received;
+            pulled = player.Pulled;
+            bytes = frames.Bytes;
+        };
+        Stats.Visibility = Visibility.Visible;
+        _statsTimer = timer;
+        timer.Start();
+    }
+
+    private void StopStats()
+    {
+        _statsTimer?.Stop();
+        _statsTimer = null;
+        Stats.Visibility = Visibility.Collapsed;
     }
 
     private void SetFullscreen(bool on) =>
@@ -121,6 +149,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        StopStats();
         _capture.Detach();
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = Visibility.Collapsed;
