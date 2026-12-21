@@ -7,7 +7,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 - State - M1 and M2 green on CI (100 Core tests); App, Input, .xaml, app.manifest still empty placeholders; CI stays red at Publish until App code lands (expected: WMC9999 "Root element is missing" on the empty .xaml files)
 - Untested - no .NET SDK in the authoring sandbox, CI is the only runner; App project config (csproj, CsWin32, manifest) is unproven
-- Next - M3 DnsSdAdvertiser (App); phone side is 1414 M3
+- Next - M3 DnsSdAdvertiser (App); phone side is 1414 M3; M2 phone side is done in 1414
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [ ] M3 Discovery - DnsSdAdvertiser; phone finds the PC
@@ -18,6 +18,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Rules
 
+- Git - commit and push straight to `main`; do not create branches or pull requests; the only branches are `main` and `m1-protocol`
 - Platform first - before writing any file, check whether Windows or .NET already ships the thing; log the choice under Decisions
 - One file = one thing; small files; no DI container; no logging framework
 - Docs style - "thing - what does"; no prose
