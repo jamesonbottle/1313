@@ -25,7 +25,7 @@ public sealed class FrameQueue
         _channel = Channel.CreateBounded<VideoSample>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = true,
+            SingleReader = false, // a replacement player may start while the old one winds down
             SingleWriter = true,
         });
     }

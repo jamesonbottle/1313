@@ -7,6 +7,7 @@ using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.App.Views;
 using ScreenShare.Core.Net;
+using ScreenShare.Core.Protocol;
 
 namespace ScreenShare.App;
 
@@ -15,6 +16,7 @@ public sealed partial class MainWindow : Window
     private Task _dialogClosed = Task.CompletedTask;
     private ReceiverSession? _playingSession;
     private StreamPlayer? _player;
+    private readonly Queue<long> _playerFailures = new();
     private readonly PointerCapture _capture;
     private DispatcherTimer? _statsTimer;
 
@@ -57,21 +59,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var player = new StreamPlayer(session.Frames, hello.Width, hello.Height, hello.Fps);
-        player.Playing += () => DispatcherQueue.TryEnqueue(() => ShowBadge(player, "Playing"));
-        player.Failed += message => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (_player == player)
-            {
-                ViewModel.ShowError(message);
-                ShowBadge(player, message);
-                session.Stop();
-            }
-        });
-
-        _player = player;
+        _playerFailures.Clear();
+        BindPlayer(session, hello);
         _playingSession = session;
-        Video.SetMediaPlayer(player.Player);
         Video.Visibility = Visibility.Visible;
         StopButton.Visibility = Visibility.Visible;
 
@@ -79,22 +69,72 @@ public sealed partial class MainWindow : Window
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = hello.Input ? Visibility.Visible : Visibility.Collapsed;
         _capture.Attach(session, hello.Width, hello.Height);
-        StartStats(session, player);
+        StartStats(session);
         Info.Visibility = Visibility.Collapsed;
     }
 
+    // A player cannot recover from a decode error, so a failed one is replaced by a fresh one on the same queue.
+    private void BindPlayer(ReceiverSession session, HelloMessage hello)
+    {
+        var player = new StreamPlayer(session.Frames, hello.Width, hello.Height, hello.Fps);
+        player.Playing += () => DispatcherQueue.TryEnqueue(() => ShowBadge(player, "Playing"));
+        player.Failed += message => DispatcherQueue.TryEnqueue(() => OnPlayerFailed(session, hello, player, message));
+
+        var old = _player;
+        _player = player;
+        Video.SetMediaPlayer(player.Player);
+        old?.Dispose();
+    }
+
+    // Decode error: ask the phone for an IDR and start a new player; give up after 3 failures in 10 s.
+    private void OnPlayerFailed(ReceiverSession session, HelloMessage hello, StreamPlayer failed, string message)
+    {
+        if (_player != failed || _playingSession != session)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        _playerFailures.Enqueue(now);
+        while (now - _playerFailures.Peek() > 10_000)
+        {
+            _playerFailures.Dequeue();
+        }
+
+        if (_playerFailures.Count > 3)
+        {
+            ViewModel.ShowError(message);
+            ShowBadge(failed, message);
+            EndSession(session);
+            return;
+        }
+
+        session.RequestKeyframe();
+        BindPlayer(session, hello);
+        ShowBadge(_player!, "Recovering");
+    }
+
+    // Detach first: the pointer Up it queues must go out before Bye.
+    private void EndSession(ReceiverSession session)
+    {
+        _capture.Detach();
+        session.Stop();
+    }
+
     // Once a second: frames in from the phone, frames played, frames dropped, keyframe requests, bitrate.
-    private void StartStats(ReceiverSession session, StreamPlayer player)
+    private void StartStats(ReceiverSession session)
     {
         long received = 0, pulled = 0, bytes = 0;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) =>
         {
             var frames = session.Frames;
-            Stats.Text = $"in {frames.Received - received} fps · played {player.Pulled - pulled} fps · " +
+            var played = _player?.Pulled ?? 0;
+            var playedDelta = played >= pulled ? played - pulled : played; // a replaced player restarts at 0
+            Stats.Text = $"in {frames.Received - received} fps · played {playedDelta} fps · " +
                 $"{(frames.Bytes - bytes) * 8 / 1_000_000.0:0.0} Mbit/s · dropped {frames.Discarded} · key requests {frames.KeyframeRequests}";
             received = frames.Received;
-            pulled = player.Pulled;
+            pulled = played;
             bytes = frames.Bytes;
         };
         Stats.Visibility = Visibility.Visible;
@@ -142,7 +182,13 @@ public sealed partial class MainWindow : Window
     private void OnControlToggled(object sender, RoutedEventArgs e) => _capture.Enabled = ControlSwitch.IsOn;
 
     // Stop sends Bye; Ended then returns the window to waiting.
-    private void OnStopClick(object sender, RoutedEventArgs e) => _playingSession?.Stop();
+    private void OnStopClick(object sender, RoutedEventArgs e)
+    {
+        if (_playingSession is { } session)
+        {
+            EndSession(session);
+        }
+    }
 
     private void ShowBadge(StreamPlayer player, string text)
     {

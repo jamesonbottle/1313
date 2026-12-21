@@ -12,13 +12,14 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
 - [ ] M4 Playback - StreamPlayer written, plays in CI; tick after a real phone's screen shows
-- [ ] M5 Polish - RequestKeyframe, Bye (in M2), Stop button, fullscreen written; tick after a device check
+- [ ] M5 Polish - RequestKeyframe (dropped frames and decode errors), Bye (in M2), Stop button, fullscreen written; tick after a device check
 - [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle written; tick after a device check (phone side: 1414 M6)
 - [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI written, PlainTransportTests green; tick after a device check
 
 ## Rules
 
-- Git - commit and push straight to `main`; do not create branches or pull requests; the only branches are `main`, `m1-protocol` and `debug`
+- Git - commit and push straight to `main`; do not create branches or pull requests; existing branches are `main`, `m1-protocol`, `m2-session` and `debug`
+- Rewrite - add code only to things clearly unfinished; a part with a defect is rewritten from scratch (new design, delete the old), not patched; no chains of small bugfixes
 - Debug branch - every debug or diagnostic feature (recorders, dumps, extra logging, test-only buttons or overlays) goes on a separate `debug` branch, never on `main`; push it there even though other work goes straight to `main`; the stats line stays on `main`; CI publishes `debug` as pre-release `debug-N`
 - Debug merge - `main` holds the revert of the clip recorder (2aacd1c), so merging `main` into `debug` deletes it; revert that revert on `debug` after the first merge
 - Platform first - before writing any file, check whether Windows or .NET already ships the thing; log the choice under Decisions
@@ -110,7 +111,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Net/TlsCertificate.cs - per-run self-signed ECDSA cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
 - Net/ConsentRequest.cs - phone name, pairing code (null = plaintext), Allow, Deny; Decision task cancels if the phone leaves
 - Net/ReceiverServer.cs - TcpListener accept loop; SslStream (TLS 1.3) handshake with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject. `encrypted: false` uses the plain NetworkStream
-- Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() sends Bye; writes go through one lock; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
+- Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() drains queued control frames, then sends Bye; RequestKeyframe() for decode errors; writes go through one lock; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests
 
 ### src/ScreenShare.App (WinUI 3)
@@ -120,12 +121,12 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
 - App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. rebuilds ReceiverServer and re-registers on encryption toggle
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); a decode error replaces the player and requests a keyframe, 3 failures in 10 s end the session; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
 - ViewModels/MainViewModel.cs - PC name, status text, port. EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
-- Playback/StreamPlayer.cs - one per session: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed; samples get the PC clock as timestamp (not the phone's ptsUs), a duration of 1/fps and KeyFrame on IDR; Pulled counts samples given to the decoder
+- Playback/StreamPlayer.cs - one per decoder run (MainWindow replaces it after a decode error): MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed; after a restart skips frames until an IDR; samples get the PC clock as timestamp (not the phone's ptsUs), a duration of 1/fps and KeyFrame on IDR; Pulled counts samples given to the decoder
 
 ### tests/ScreenShare.Core.Tests
 
@@ -135,7 +136,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - HelloMessageTests.cs - spec shape, round trip, limits, every invalid field, broken JSON
 - FrameQueueTests.cs - drop-until-IDR behavior
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
-- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true
+- ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
 - PlainTransportTests.cs - loopback without TLS: Hello → consent (null code) → Accept → Video; SendInput refused; TLS client against a plaintext listener fails cleanly
@@ -158,7 +159,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Rotation - phone letterboxes after rotation; mapping assumes the frame is the whole screen, so taps land wrong (v1)
 - Encryption toggle - changes the listener port; only switch while Waiting; never touch it mid-session
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual
-- FrameQueue - SingleWriter: call Offer from the session read loop only; KeyframeRequested fires on that thread, so queue the RequestKeyframe send instead of awaiting inside the handler
+- FrameQueue - SingleWriter (readers may overlap while a player is replaced): call Offer from the session read loop only; KeyframeRequested fires on that thread, so queue the RequestKeyframe send instead of awaiting inside the handler
 - Frame writes - FrameCodec.WriteAsync is one write per frame but not thread-safe; ReceiverSession.SendAsync holds a lock for every send (SslStream rejects concurrent writes); use it for new frame types too
 - Close after Reject - closing with unread data from the phone can reset the connection and lose the Reject; ReceiverServer waits (2 s) for the phone to close
 - SessionStarted - attach ConsentRequested and Ended inside the handler; the session starts right after it returns

@@ -17,6 +17,7 @@ public sealed class ReceiverSession
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<InputMessage> _input =
         Channel.CreateUnbounded<InputMessage>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly CancellationTokenSource _pumpStop = new();
     private Task _inputPump = Task.CompletedTask;
     private bool _keyframeRequestPending;
     private int _started;
@@ -45,6 +46,15 @@ public sealed class ReceiverSession
 
     // Queues a control frame; frames go out in the order queued. false = refused or session over.
     public bool SendInput(InputMessage message) => InputAllowed && _input.Writer.TryWrite(message);
+
+    // Asks the phone for an IDR (after a decode error). Fire and forget; no-op unless accepted.
+    public void RequestKeyframe()
+    {
+        if (Accepted)
+        {
+            _ = TrySendKeyframeRequestAsync();
+        }
+    }
 
     // Raised once, after Hello. With no subscriber the phone is rejected.
     public event Action<ConsentRequest>? ConsentRequested;
@@ -79,13 +89,20 @@ public sealed class ReceiverSession
         }
         finally
         {
+            // Queued control frames (a final pointer Up) go out before Bye; a dead link gets no drain.
+            _input.Writer.TryComplete();
+            if (error is null)
+            {
+                await Task.WhenAny(_inputPump, Task.Delay(ByeTimeout));
+            }
+
+            _pumpStop.Cancel();
+            await _inputPump;
             if (Accepted && error is null && ct.IsCancellationRequested)
             {
                 await TrySayByeAsync();
             }
 
-            _input.Writer.TryComplete();
-            await _inputPump;
             Frames.Complete();
             try
             {
@@ -144,7 +161,7 @@ public sealed class ReceiverSession
 
         await SendAsync(FrameType.Accept, ReadOnlyMemory<byte>.Empty, ct);
         Accepted = true;
-        _inputPump = PumpInputAsync(ct);
+        _inputPump = PumpInputAsync(_pumpStop.Token);
         await ReceiveLoopAsync(read, ct);
     }
 
@@ -233,6 +250,18 @@ public sealed class ReceiverSession
         finally
         {
             _writeLock.Release();
+        }
+    }
+
+    private async Task TrySendKeyframeRequestAsync()
+    {
+        try
+        {
+            await SendAsync(FrameType.RequestKeyframe, ReadOnlyMemory<byte>.Empty, _stop.Token);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Session ended or the phone left.
         }
     }
 

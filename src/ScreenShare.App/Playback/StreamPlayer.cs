@@ -16,6 +16,7 @@ public sealed class StreamPlayer : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly MediaSource _source;
     private bool _playing;
+    private bool _needKeyframe = true; // a decoder starts clean only on an IDR
     private long _pulled;
     private readonly TimeSpan _frameDuration;
     private readonly Stopwatch _clock = new();
@@ -77,10 +78,23 @@ public sealed class StreamPlayer : IDisposable
         var deferral = request.GetDeferral();
         try
         {
-            if (await _frames.Reader.WaitToReadAsync(_stop.Token) && _frames.Reader.TryRead(out var frame))
+            while (await _frames.Reader.WaitToReadAsync(_stop.Token))
             {
+                if (!_frames.Reader.TryRead(out var frame))
+                {
+                    continue;
+                }
+
+                // A replacement player inherits queued delta frames; skip them until the next IDR.
+                if (_needKeyframe && !FrameQueue.ContainsIdr(frame.AccessUnit.Span))
+                {
+                    continue;
+                }
+
+                _needKeyframe = false;
                 request.Sample = ToSample(frame);
                 Interlocked.Increment(ref _pulled);
+                break;
             }
 
             // Leaving Sample null ends the stream.
