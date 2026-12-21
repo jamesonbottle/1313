@@ -88,7 +88,7 @@ public sealed class FrameQueue
     private static ReadOnlySpan<byte> StartCode => [0, 0, 1];
 
     // Annex B scan: a NAL unit follows each 00 00 01; its type is the low 5 bits of the next byte.
-    private static bool ContainsIdr(ReadOnlySpan<byte> accessUnit)
+    public static bool ContainsIdr(ReadOnlySpan<byte> accessUnit)
     {
         while (true)
         {

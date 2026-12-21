@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
@@ -16,10 +17,13 @@ public sealed class StreamPlayer : IDisposable
     private readonly MediaSource _source;
     private bool _playing;
     private long _pulled;
+    private readonly TimeSpan _frameDuration;
+    private readonly Stopwatch _clock = new();
 
     public StreamPlayer(FrameQueue frames, int width, int height, int fps)
     {
         _frames = frames;
+        _frameDuration = TimeSpan.FromSeconds(1.0 / fps);
 
         var video = VideoEncodingProperties.CreateH264();
         video.Width = (uint)width;
@@ -91,8 +95,16 @@ public sealed class StreamPlayer : IDisposable
         }
     }
 
-    private static MediaStreamSample ToSample(VideoSample frame) =>
-        MediaStreamSample.CreateFromBuffer(
-            frame.AccessUnit.ToArray().AsBuffer(),
-            TimeSpan.FromMicroseconds(frame.PtsUs));
+    // Stamped with the PC's own clock at the moment Media Foundation asks, not the phone's pts: the two
+    // clocks drift, and a live renderer drops every sample that is behind its clock. Order is the same
+    // because the stream has no B-frames.
+    private MediaStreamSample ToSample(VideoSample frame)
+    {
+        _clock.Start(); // no-op after the first sample
+        var accessUnit = frame.AccessUnit.Span;
+        var sample = MediaStreamSample.CreateFromBuffer(accessUnit.ToArray().AsBuffer(), _clock.Elapsed);
+        sample.Duration = _frameDuration;
+        sample.KeyFrame = FrameQueue.ContainsIdr(accessUnit);
+        return sample;
+    }
 }

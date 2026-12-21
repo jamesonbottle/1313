@@ -123,7 +123,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. M7 adds the unencrypted warning
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
-- Playback/StreamPlayer.cs - one per session: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed; Pulled counts samples given to the decoder
+- Playback/StreamPlayer.cs - one per session: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed; samples get the PC clock as timestamp (not the phone's ptsUs), a duration of 1/fps and KeyFrame on IDR; Pulled counts samples given to the decoder
 
 ### tests/ScreenShare.Core.Tests
 
@@ -139,6 +139,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - PlainTransportTests.cs - loopback without TLS: Hello → consent (null code) → Accept → Video; SendInput refused; TLS client against a plaintext listener fails cleanly
 
 ## Gotchas
+
+- Sample timestamps - a live MediaStreamSource drops samples behind its clock; the phone's ptsUs drifts from the PC clock, so StreamPlayer stamps with a Stopwatch; symptom of the old way: 30 fps in and played, but the picture refreshed only at each IDR and was blocky between
 
 - Choppy video - read the stats line: `in` far above the phone's fps = encoder not capped; `in` fine but `played` low = decoder side; `dropped` and `key requests` climbing = queue overflow, each drop forces a big IDR and blocky video
 
