@@ -5,16 +5,16 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play; M5 and M6 PC side written (Stop button, fullscreen, mouse control), CI not yet run
+- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play; M5, M6, M7 code written, CI green, CI green
 - Untested - M4 with a real phone; latency; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - CI green for M5 and M6; check M4, M5, M6 on devices; then M7
+- Next - check M4 to M7 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
 - [ ] M4 Playback - StreamPlayer written, plays in CI; tick after a real phone's screen shows
-- [ ] M5 Polish - RequestKeyframe, Bye (in M2), Stop button, fullscreen written; tick after CI green and a device check
-- [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle written; tick after CI tests are green and a device check (phone side: 1414 M6)
-- [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI; PlainTransportTests green (needs M2 and M3 first)
+- [ ] M5 Polish - RequestKeyframe, Bye (in M2), Stop button, fullscreen written; tick after a device check
+- [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle written; tick after a device check (phone side: 1414 M6)
+- [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI written, PlainTransportTests green; tick after a device check
 
 ## Rules
 
