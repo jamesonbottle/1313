@@ -5,13 +5,13 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 and M2 green on CI (100 Core tests); App, Input, .xaml, app.manifest still empty placeholders; CI stays red at Publish until App code lands (expected: WMC9999 "Root element is missing" on the empty .xaml files)
-- Untested - no .NET SDK in the authoring sandbox, CI is the only runner; App project config (csproj, CsWin32, manifest) is unproven
-- Next - M3 DnsSdAdvertiser (App); phone side is 1414 M3; M2 phone side is done in 1414
+- State - M1, M2 green on CI (100 Core tests); M3 code done: CI publishes the app, boots it, sees "Waiting for a phone" (DNS-SD registration returned no error)
+- Untested - no run on a real PC; no phone has found it yet; consent dialog never shown; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M3 on devices (phone lists the PC, code matches, Allow); then M4 StreamPlayer (phone side is 1414 M4)
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
-- [ ] M3 Discovery - DnsSdAdvertiser; phone finds the PC
-- [ ] M4 Playback - App boots, ConsentDialog, StreamPlayer shows phone video
+- [ ] M3 Discovery - DnsSdAdvertiser written; tick after a phone finds the PC
+- [ ] M4 Playback - StreamPlayer shows phone video (app boot and ConsentDialog done early in M3)
 - [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
 - [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle; tests green (needs M2 and M4 first)
 - [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI; PlainTransportTests green (needs M2 and M3 first)
@@ -70,6 +70,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
 - Certificate key - ECDSA P-256, CN fixed, valid 1 year, new per run - RSA (slower, bigger handshake)
+- Publish with XAML - EnableMsixTooling (puts ScreenShare.App.pri in the output) - copying the .pri by hand in CI
+- Interop - CsWin32 with allowMarshaling false (function pointers) - marshaled delegates
 - Consent API - ReceiverSession raises ConsentRequested(ConsentRequest); UI calls Allow or Deny; Decision cancels if the phone leaves - a Func returning Task<bool> (cannot notice a phone that left)
 - Session end - Ended(Exception?) event plus RunAsync Task; Stop() sends Bye when accepted - Stop returning a Task
 - Busy server - second phone gets TLS, then Reject, then a bounded wait for the phone to close - Reject before TLS (impossible, Reject is a TLS frame)
@@ -87,7 +89,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Directory.Packages.props - central NuGet versions
 - ScreenShare.slnx - solution for IDEs; CI builds projects directly
 - docs/PROTOCOL.md - wire spec shared with 1414
-- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, upload artifact
+- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test (boot app, read window text), upload artifact
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
 
@@ -111,11 +113,12 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ScreenShare.App.csproj - WinExe, WinUI, unpackaged, self-contained, references Core
 - app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
 - NativeMethods.txt - CsWin32 API list for DNS-SD
-- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; rebuilds ReceiverServer and re-registers DNS-SD when encryption toggles; disposes on exit
-- MainWindow.xaml, MainWindow.xaml.cs - hosts MediaPlayerElement without transport controls plus status text, Encryption toggle (enabled only while Waiting) and Control toggle; F11 toggles fullscreen, double-click too while control is off; Unencrypted badge while streaming plaintext
-- ViewModels/MainViewModel.cs - UI state (Waiting, Consent, Streaming, Error), PC name, Stop and ToggleFullscreen commands; ControlAvailable (from Hello and TLS) and ControlEnabled; EncryptionEnabled, default true
+- NativeMethods.json - CsWin32 options
+- App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. M7 rebuilds ReceiverServer and re-registers on encryption toggle
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session. M4 adds MediaPlayerElement; M5 F11 and double-click fullscreen; M6 Control toggle; M7 Encryption toggle and Unencrypted badge
+- ViewModels/MainViewModel.cs - PC name, status text, port. M5 Stop and ToggleFullscreen; M6 ControlAvailable, ControlEnabled; M7 EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player; left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
-- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code (unencrypted warning instead when plaintext), Allow and Deny
+- Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. M7 adds the unencrypted warning
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
 - Playback/StreamPlayer.cs - MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; resets on new session
 
@@ -138,7 +141,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Firewall - first listen prompts Windows Firewall; allow Private networks
 - DnsServiceRegister - async; registration ends with the process
 - H.264 - SPS and PPS arrive in-band before each IDR; no separate config frame
-- Publish - WinUI 3 gives folder output only; single-file EXE unsupported
+- Publish - WinUI 3 gives folder output only; single-file EXE unsupported; without EnableMsixTooling the app.pri is missing and the app dies with 0xC000027B
 - Platform - always pass `-p:Platform=x64` for App
 - Pointer capture - call CapturePointer on press so Up still arrives outside the player; send Up on PointerCaptureLost
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
