@@ -35,7 +35,7 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
 
     public void ShowConsent(string phoneName) => Status = $"{phoneName} wants to connect";
 
-    public void ShowConnected(string phoneName) => Status = $"Connected to {phoneName}. Video playback is not built yet.";
+    public void ShowConnected(string phoneName) => Status = $"Connected to {phoneName}. Waiting for video…";
 
     public void ShowError(string message) => Status = message;
 }
