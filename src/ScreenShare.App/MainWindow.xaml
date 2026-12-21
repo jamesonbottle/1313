@@ -56,15 +56,6 @@
             Toggled="OnControlToggled"
             Visibility="Collapsed" />
         <Button
-            x:Name="RecordButton"
-            Margin="8"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Top"
-            Click="OnRecordClick"
-            Content="Record 15 s"
-            Opacity="0.6"
-            Visibility="Collapsed" />
-        <Button
             x:Name="StopButton"
             Margin="8"
             HorizontalAlignment="Right"

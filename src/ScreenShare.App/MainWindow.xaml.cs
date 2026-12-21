@@ -7,7 +7,6 @@ using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.App.Views;
 using ScreenShare.Core.Net;
-using ScreenShare.Core.Playback;
 
 namespace ScreenShare.App;
 
@@ -18,8 +17,6 @@ public sealed partial class MainWindow : Window
     private StreamPlayer? _player;
     private readonly PointerCapture _capture;
     private DispatcherTimer? _statsTimer;
-    private ClipRecorder? _recorder;
-    private string _recordNote = "";
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -66,7 +63,6 @@ public sealed partial class MainWindow : Window
         Video.SetMediaPlayer(player.Player);
         Video.Visibility = Visibility.Visible;
         StopButton.Visibility = Visibility.Visible;
-        RecordButton.Visibility = Visibility.Visible;
 
         // Control is off at every session start and offered only when the phone allowed it.
         ControlSwitch.IsOn = false;
@@ -85,8 +81,7 @@ public sealed partial class MainWindow : Window
         {
             var frames = session.Frames;
             Stats.Text = $"in {frames.Received - received} fps · played {player.Pulled - pulled} fps · " +
-                $"{(frames.Bytes - bytes) * 8 / 1_000_000.0:0.0} Mbit/s · dropped {frames.Discarded} · key requests {frames.KeyframeRequests}" +
-                (_recordNote.Length > 0 ? $" · {_recordNote}" : "");
+                $"{(frames.Bytes - bytes) * 8 / 1_000_000.0:0.0} Mbit/s · dropped {frames.Discarded} · key requests {frames.KeyframeRequests}";
             received = frames.Received;
             pulled = player.Pulled;
             bytes = frames.Bytes;
@@ -135,40 +130,6 @@ public sealed partial class MainWindow : Window
 
     private void OnControlToggled(object sender, RoutedEventArgs e) => _capture.Enabled = ControlSwitch.IsOn;
 
-    // Saves the next 15 s of what the phone sends to Downloads (.h264 + .csv) for inspection with ffprobe.
-    private async void OnRecordClick(object sender, RoutedEventArgs e)
-    {
-        if (_playingSession is not { } session || _recorder is not null)
-        {
-            return;
-        }
-
-        var path = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Downloads",
-            $"screenshare-clip-{DateTime.Now:HHmmss}");
-        try
-        {
-            _recorder = new ClipRecorder(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _recordNote = $"cannot record: {ex.Message}";
-            return;
-        }
-
-        var recorder = _recorder;
-        RecordButton.IsEnabled = false;
-        _recordNote = "recording 15 s…";
-        session.Frames.Tap = recorder.Write;
-        await Task.Delay(TimeSpan.FromSeconds(15));
-        session.Frames.Tap = null;
-        recorder.Dispose();
-        _recorder = null;
-        RecordButton.IsEnabled = true;
-        _recordNote = $"saved {path}.h264 and .csv";
-    }
-
     // Stop sends Bye; Ended then returns the window to waiting.
     private void OnStopClick(object sender, RoutedEventArgs e) => _playingSession?.Stop();
 
@@ -196,7 +157,6 @@ public sealed partial class MainWindow : Window
         Video.Visibility = Visibility.Collapsed;
         Badge.Visibility = Visibility.Collapsed;
         StopButton.Visibility = Visibility.Collapsed;
-        RecordButton.Visibility = Visibility.Collapsed;
         SetFullscreen(false);
         Info.Visibility = Visibility.Visible;
         _player?.Dispose();

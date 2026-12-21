@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, debug]
   pull_request:
 
 concurrency:
@@ -41,15 +41,18 @@ jobs:
           path: artifacts/app
 
       # Every green push to main becomes a release anyone can download without an account.
+      # The debug branch publishes a pre-release `debug-N` instead, so it never becomes "latest".
       - name: Release
         if: github.event_name == 'push'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "build-${{ github.run_number }}"
+          $debug = '${{ github.ref_name }}' -eq 'debug'
+          $tag = if ($debug) { "debug-${{ github.run_number }}" } else { "build-${{ github.run_number }}" }
+          $flags = if ($debug) { @('--prerelease') } else { @() }
           Compress-Archive -Path artifacts/app/* -DestinationPath screenshare-receiver-win-x64.zip
-          gh release create $tag screenshare-receiver-win-x64.zip `
+          gh release create $tag screenshare-receiver-win-x64.zip @flags `
             --target ${{ github.sha }} `
             --title "Receiver $tag" `
             --notes "Windows receiver, x64, self-contained. Unzip and run ScreenShare.App.exe. Commit ${{ github.sha }}."
