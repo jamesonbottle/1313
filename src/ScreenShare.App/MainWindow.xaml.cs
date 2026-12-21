@@ -1,4 +1,3 @@
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -18,12 +17,14 @@ public sealed partial class MainWindow : Window
     private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
     private DispatcherTimer? _statsTimer;
+    private readonly Fullscreen _fullscreen;
 
     public MainWindow(MainViewModel viewModel)
     {
         ViewModel = viewModel;
         InitializeComponent();
         _capture = new PointerCapture(Video);
+        _fullscreen = new Fullscreen(AppWindow);
     }
 
     public MainViewModel ViewModel { get; }
@@ -115,33 +116,21 @@ public sealed partial class MainWindow : Window
         Stats.Visibility = Visibility.Collapsed;
     }
 
-    private void SetFullscreen(bool on) =>
-        AppWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
-
-    private void ToggleFullscreen() =>
-        SetFullscreen(AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen);
-
     private void OnFullscreenKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        ToggleFullscreen();
+        _fullscreen.Toggle();
         args.Handled = true;
     }
 
-    private void OnEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
-        {
-            SetFullscreen(false);
-            args.Handled = true;
-        }
-    }
+    private void OnEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = _fullscreen.Exit();
 
     // Ignored while Control is on: the double click is also two taps on the phone.
     private void OnVideoDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         if (!ControlSwitch.IsOn)
         {
-            ToggleFullscreen();
+            _fullscreen.Toggle();
         }
     }
 
@@ -178,7 +167,7 @@ public sealed partial class MainWindow : Window
         Video.Visibility = Visibility.Collapsed;
         Badge.Visibility = Visibility.Collapsed;
         StopButton.Visibility = Visibility.Collapsed;
-        SetFullscreen(false);
+        _fullscreen.Exit();
         Info.Visibility = Visibility.Visible;
         _playingSession = null;
     }

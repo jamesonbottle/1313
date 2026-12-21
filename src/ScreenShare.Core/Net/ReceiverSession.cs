@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
 
@@ -13,13 +12,8 @@ public sealed class ReceiverSession
 
     private readonly Stream _stream;
     private readonly byte[]? _certSha256;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
-    private readonly Channel<InputMessage> _input =
-        Channel.CreateUnbounded<InputMessage>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly CancellationTokenSource _pumpStop = new();
-    private Task _inputPump = Task.CompletedTask;
-    private bool _keyframeRequestPending;
+    private readonly Outbox _outbox;
     private int _started;
 
     // certSha256 null = plaintext link: no pairing code, no input control.
@@ -28,9 +22,8 @@ public sealed class ReceiverSession
         _stream = stream;
         _certSha256 = certSha256;
         Frames = new FrameQueue();
-
-        // Raised inside Offer on the read loop; the loop sends the frame once Offer returns.
-        Frames.KeyframeRequested += () => _keyframeRequestPending = true;
+        _outbox = new Outbox(stream, _stop.Cancel);
+        Frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
     }
 
     public FrameQueue Frames { get; }
@@ -45,14 +38,14 @@ public sealed class ReceiverSession
     public bool InputAllowed => Accepted && Encrypted && Hello is { Input: true };
 
     // Queues a control frame; frames go out in the order queued. false = refused or session over.
-    public bool SendInput(InputMessage message) => InputAllowed && _input.Writer.TryWrite(message);
+    public bool SendInput(InputMessage message) => InputAllowed && _outbox.Post(message.Type, message.ToPayload());
 
-    // Asks the phone for an IDR (after a decode error). Fire and forget; no-op unless accepted.
+    // Asks the phone for an IDR (after a decode error). No-op unless accepted.
     public void RequestKeyframe()
     {
         if (Accepted)
         {
-            _ = TrySendKeyframeRequestAsync();
+            _outbox.Post(FrameType.RequestKeyframe);
         }
     }
 
@@ -89,19 +82,12 @@ public sealed class ReceiverSession
         }
         finally
         {
-            // Queued control frames (a final pointer Up) go out before Bye; a dead link gets no drain.
-            _input.Writer.TryComplete();
-            if (error is null)
-            {
-                await Task.WhenAny(_inputPump, Task.Delay(ByeTimeout));
-            }
+            // A failed write stops the session; report it as the reason.
+            error ??= _outbox.Error;
 
-            _pumpStop.Cancel();
-            await _inputPump;
-            if (Accepted && error is null && ct.IsCancellationRequested)
-            {
-                await TrySayByeAsync();
-            }
+            // Queued frames (a final pointer Up, a Reject) go out first, Bye last; a dead link gets nothing.
+            var bye = Accepted && error is null && ct.IsCancellationRequested;
+            await _outbox.CloseAsync(bye ? FrameType.Bye : null, error is null ? ByeTimeout : TimeSpan.Zero);
 
             Frames.Complete();
             try
@@ -155,13 +141,13 @@ public sealed class ReceiverSession
 
         if (!await request.Decision)
         {
-            await SendAsync(FrameType.Reject, ReadOnlyMemory<byte>.Empty, ct);
+            _outbox.Post(FrameType.Reject);
             return;
         }
 
-        await SendAsync(FrameType.Accept, ReadOnlyMemory<byte>.Empty, ct);
+        // Posted before Accepted is set, so no control frame can overtake it.
+        _outbox.Post(FrameType.Accept);
         Accepted = true;
-        _inputPump = PumpInputAsync(_pumpStop.Token);
         await ReceiveLoopAsync(read, ct);
     }
 
@@ -206,12 +192,6 @@ public sealed class ReceiverSession
             {
                 case FrameType.Video:
                     Frames.Offer(VideoSample.Parse(frame.Value.Payload));
-                    if (_keyframeRequestPending)
-                    {
-                        _keyframeRequestPending = false;
-                        await SendAsync(FrameType.RequestKeyframe, ReadOnlyMemory<byte>.Empty, ct);
-                    }
-
                     break;
                 case FrameType.Bye:
                     return;
@@ -220,61 +200,6 @@ public sealed class ReceiverSession
             }
 
             read = FrameCodec.ReadAsync(_stream, ct).AsTask();
-        }
-    }
-
-    // Sends queued control frames in order. Never throws: a broken link also ends the read loop.
-    private async Task PumpInputAsync(CancellationToken ct)
-    {
-        try
-        {
-            await foreach (var message in _input.Reader.ReadAllAsync(ct))
-            {
-                await SendAsync(message.Type, message.ToPayload(), ct);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
-        {
-            // Session ended or the phone left.
-        }
-    }
-
-    // All writes go through here: SslStream allows one writer at a time.
-    private async Task SendAsync(FrameType type, ReadOnlyMemory<byte> payload, CancellationToken ct)
-    {
-        await _writeLock.WaitAsync(ct);
-        try
-        {
-            await FrameCodec.WriteAsync(_stream, type, payload, ct);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
-    private async Task TrySendKeyframeRequestAsync()
-    {
-        try
-        {
-            await SendAsync(FrameType.RequestKeyframe, ReadOnlyMemory<byte>.Empty, _stop.Token);
-        }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
-        {
-            // Session ended or the phone left.
-        }
-    }
-
-    private async Task TrySayByeAsync()
-    {
-        try
-        {
-            using var timeout = new CancellationTokenSource(ByeTimeout);
-            await SendAsync(FrameType.Bye, ReadOnlyMemory<byte>.Empty, timeout.Token);
-        }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
-        {
-            // The phone is already gone.
         }
     }
 }
