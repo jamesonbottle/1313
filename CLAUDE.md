@@ -5,13 +5,13 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1, M2 green on CI (100 Core tests); M3 code done: CI publishes the app, boots it, sees "Waiting for a phone" (DNS-SD registration returned no error)
-- Untested - no run on a real PC; no phone has found it yet; consent dialog never shown; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M3 on devices (phone lists the PC, code matches, Allow); then M4 StreamPlayer (phone side is 1414 M4)
+- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play
+- Untested - M4 with a real phone; latency; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M4 on devices; then M5 (phone side is 1414 M5)
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
-- [ ] M3 Discovery - DnsSdAdvertiser written; tick after a phone finds the PC
-- [ ] M4 Playback - StreamPlayer shows phone video (app boot and ConsentDialog done early in M3)
+- [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
+- [ ] M4 Playback - StreamPlayer written, plays in CI; tick after a real phone's screen shows
 - [ ] M5 Polish - RequestKeyframe, Bye, fullscreen, error states
 - [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle; tests green (needs M2 and M4 first)
 - [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI; PlainTransportTests green (needs M2 and M3 first)
@@ -89,7 +89,10 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Directory.Packages.props - central NuGet versions
 - ScreenShare.slnx - solution for IDEs; CI builds projects directly
 - docs/PROTOCOL.md - wire spec shared with 1414
-- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test (boot app, read window text), upload artifact
+- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact
+- .gitattributes - .h264 as binary
+- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play and the app to return to waiting
+- tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
 
@@ -115,12 +118,12 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
 - App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. M7 rebuilds ReceiverServer and re-registers on encryption toggle
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session. M4 adds MediaPlayerElement; M5 F11 and double-click fullscreen; M6 Control toggle; M7 Encryption toggle and Unencrypted badge
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. M5 F11 and double-click fullscreen; M6 Control toggle; M7 Encryption toggle and Unencrypted badge
 - ViewModels/MainViewModel.cs - PC name, status text, port. M5 Stop and ToggleFullscreen; M6 ControlAvailable, ControlEnabled; M7 EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player; left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. M7 adds the unencrypted warning
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
-- Playback/StreamPlayer.cs - MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; resets on new session
+- Playback/StreamPlayer.cs - one per session: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue; raises Playing and Failed
 
 ### tests/ScreenShare.Core.Tests
 
