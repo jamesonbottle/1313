@@ -15,6 +15,8 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M5 Polish - RequestKeyframe (dropped frames and decode errors), Bye (in M2), Stop button, fullscreen written; tick after a device check
 - [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle written; tick after a device check (phone side: 1414 M6)
 - [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI written, PlainTransportTests green; tick after a device check
+- [ ] M8 Codec selection - not started; plan: phone lists its hardware H.264 and HEVC encoders and the user or a default picks one (example name `c2.qti.hevc.encoder`); PC lists its hardware decoders and picks one or lets Media Foundation choose; codec and decoder choice agreed in Hello and Accept (PROTOCOL.md change, edit both repos together); first step is the platform check below, log the result under Decisions
+  - Platform check first (PC) - does MediaStreamSource/MediaPlayer already pick the hardware decoder by itself; can MFTEnumEx (MFT_ENUM_FLAG_HARDWARE, MFMediaType_Video, H.264 and HEVC) list decoders per vendor (NVIDIA, Intel Quick Sync, AMD); can a specific one be forced, or is automatic choice the only public way; HEVC needs the Windows HEVC Video Extensions - check it is present. NVENC, Quick Sync and AMF are encoder APIs; for the PC (a decoder) the matching parts are NVDEC, Quick Sync decode and AMD VCN via DXVA or D3D11 video decode, all reached through Media Foundation
 
 ## Rules
 
