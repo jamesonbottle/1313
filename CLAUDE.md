@@ -5,7 +5,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play; M5, M6, M7 code written, CI green, CI green
+- State - M3 works on devices; M4 code done: CI smoke test connects a fake phone, clicks Allow and sees video play; M5, M6, M7 code written, CI green
 - Untested - M4 with a real phone; latency; no .NET SDK in the authoring sandbox, CI is the only runner
 - Next - check M4 to M7 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
