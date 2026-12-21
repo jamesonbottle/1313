@@ -28,6 +28,24 @@ jobs:
       - name: Publish app
         run: dotnet publish src/ScreenShare.App/ScreenShare.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained -o artifacts/app
 
+      # Boots the published app; the window shows the error text if startup or DNS-SD registration fails.
+      - name: Smoke test app
+        shell: pwsh
+        run: |
+          $app = Start-Process artifacts/app/ScreenShare.App.exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "App exited with code $($app.ExitCode)" }
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $byProcess = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+          $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $byProcess)
+          if (-not $window) { Stop-Process $app; throw "App has no window" }
+          $texts = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ }
+          $texts
+          Stop-Process $app
+          if ($texts -notcontains 'Waiting for a phone') { throw "App is not waiting for a phone" }
+
       - uses: actions/upload-artifact@v7
         with:
           name: screenshare-receiver-win-x64
