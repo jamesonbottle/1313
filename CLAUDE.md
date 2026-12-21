@@ -18,7 +18,8 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Rules
 
-- Git - commit and push straight to `main`; do not create branches or pull requests; the only branches are `main` and `m1-protocol`
+- Git - commit and push straight to `main`; do not create branches or pull requests; the only branches are `main`, `m1-protocol` and `debug`
+- Debug branch - diagnostic features (clip recorder, extra overlays) live only on `debug`, never on `main`; CI publishes it as pre-release `debug-N`
 - Platform first - before writing any file, check whether Windows or .NET already ships the thing; log the choice under Decisions
 - One file = one thing; small files; no DI container; no logging framework
 - Docs style - "thing - what does"; no prose
@@ -89,7 +90,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Directory.Packages.props - central NuGet versions
 - ScreenShare.slnx - solution for IDEs; CI builds projects directly
 - docs/PROTOCOL.md - wire spec shared with 1414
-- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed)
+- .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed); on `debug` a pre-release `debug-N`
 - .gitattributes - .h264 as binary
 - tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play and the app to return to waiting
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
