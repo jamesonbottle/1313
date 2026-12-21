@@ -1,0 +1,117 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices.WindowsRuntime;
+using ScreenShare.Core.Playback;
+using ScreenShare.Core.Protocol;
+using Windows.Media.Core;
+using Windows.Media.MediaProperties;
+using Windows.Media.Playback;
+
+namespace ScreenShare.App.Playback;
+
+// One Media Foundation decoder: a MediaStreamSource that pulls from the FrameQueue into a MediaPlayer.
+// Never recovers; after Failed it is disposed and a new one made. Events fire on media threads.
+internal sealed class DecoderRun : IDisposable
+{
+    private readonly FrameQueue _frames;
+    private readonly Action _onSample;
+    private readonly DecoderGate _gate = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly TimeSpan _frameDuration;
+    private readonly MediaSource _source;
+    private int _playing;
+
+    public DecoderRun(FrameQueue frames, HelloMessage hello, Action onSample)
+    {
+        _frames = frames;
+        _onSample = onSample;
+        _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
+
+        var video = VideoEncodingProperties.CreateH264();
+        video.Width = (uint)hello.Width;
+        video.Height = (uint)hello.Height;
+        video.FrameRate.Numerator = (uint)hello.Fps;
+        video.FrameRate.Denominator = 1;
+
+        var stream = new MediaStreamSource(new VideoStreamDescriptor(video))
+        {
+            IsLive = true,
+            BufferTime = TimeSpan.Zero,
+            CanSeek = false,
+        };
+        stream.Starting += (_, args) => args.Request.SetActualStartPosition(TimeSpan.Zero);
+        stream.SampleRequested += OnSampleRequested;
+
+        _source = MediaSource.CreateFromMediaStreamSource(stream);
+        Player = new MediaPlayer { RealTimePlayback = true, AutoPlay = true };
+        Player.MediaFailed += (_, args) => Failed?.Invoke($"Playback failed: {args.Error} {args.ErrorMessage}");
+        Player.PlaybackSession.PositionChanged += (session, _) =>
+        {
+            if (session.Position > TimeSpan.Zero && Interlocked.Exchange(ref _playing, 1) == 0)
+            {
+                Playing?.Invoke();
+            }
+        };
+        Player.Source = _source;
+    }
+
+    public MediaPlayer Player { get; }
+
+    // Raised once, when decoded video starts to advance.
+    public event Action? Playing;
+
+    public event Action<string>? Failed;
+
+    // Cancel first: a pending request must not take another frame from the queue.
+    public void Dispose()
+    {
+        _stop.Cancel();
+        Player.Dispose();
+        _source.Dispose();
+    }
+
+    private async void OnSampleRequested(MediaStreamSource sender, MediaStreamSourceSampleRequestedEventArgs args)
+    {
+        var request = args.Request;
+        var deferral = request.GetDeferral();
+        try
+        {
+            request.Sample = await NextSampleAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Disposed.
+        }
+        catch (Exception ex)
+        {
+            // An escaped exception in an async void handler would end the process.
+            Failed?.Invoke($"Playback failed: {ex.Message}");
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    // null = the queue is complete, which ends the stream.
+    private async Task<MediaStreamSample?> NextSampleAsync()
+    {
+        while (await _frames.Reader.WaitToReadAsync(_stop.Token))
+        {
+            _stop.Token.ThrowIfCancellationRequested();
+            if (!_frames.Reader.TryRead(out var frame) ||
+                !_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp, out var keyframe))
+            {
+                continue;
+            }
+
+            var sample = MediaStreamSample.CreateFromBuffer(frame.AccessUnit.ToArray().AsBuffer(), timestamp);
+            sample.Duration = _frameDuration;
+            sample.KeyFrame = keyframe;
+            _onSample();
+            return sample;
+        }
+
+        return null;
+    }
+}

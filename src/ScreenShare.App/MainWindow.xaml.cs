@@ -15,8 +15,7 @@ public sealed partial class MainWindow : Window
 {
     private Task _dialogClosed = Task.CompletedTask;
     private ReceiverSession? _playingSession;
-    private StreamPlayer? _player;
-    private readonly Queue<long> _playerFailures = new();
+    private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
     private DispatcherTimer? _statsTimer;
 
@@ -59,8 +58,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _playerFailures.Clear();
-        BindPlayer(session, hello);
         _playingSession = session;
         Video.Visibility = Visibility.Visible;
         StopButton.Visibility = Visibility.Visible;
@@ -69,49 +66,19 @@ public sealed partial class MainWindow : Window
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = hello.Input ? Visibility.Visible : Visibility.Collapsed;
         _capture.Attach(session, hello.Width, hello.Height);
-        StartStats(session);
-        Info.Visibility = Visibility.Collapsed;
-    }
-
-    // A player cannot recover from a decode error, so a failed one is replaced by a fresh one on the same queue.
-    private void BindPlayer(ReceiverSession session, HelloMessage hello)
-    {
-        var player = new StreamPlayer(session.Frames, hello.Width, hello.Height, hello.Fps);
-        player.Playing += () => DispatcherQueue.TryEnqueue(() => ShowBadge(player, "Playing"));
-        player.Failed += message => DispatcherQueue.TryEnqueue(() => OnPlayerFailed(session, hello, player, message));
-
-        var old = _player;
-        _player = player;
-        Video.SetMediaPlayer(player.Player);
-        old?.Dispose();
-    }
-
-    // Decode error: ask the phone for an IDR and start a new player; give up after 3 failures in 10 s.
-    private void OnPlayerFailed(ReceiverSession session, HelloMessage hello, StreamPlayer failed, string message)
-    {
-        if (_player != failed || _playingSession != session)
-        {
-            return;
-        }
-
-        var now = Environment.TickCount64;
-        _playerFailures.Enqueue(now);
-        while (now - _playerFailures.Peek() > 10_000)
-        {
-            _playerFailures.Dequeue();
-        }
-
-        if (_playerFailures.Count > 3)
+        var playback = new VideoPlayback(Video, session, hello);
+        playback.Playing += () => ShowBadge("Playing");
+        playback.Recovering += () => ShowBadge("Recovering");
+        playback.GaveUp += message =>
         {
             ViewModel.ShowError(message);
-            ShowBadge(failed, message);
+            ShowBadge(message);
             EndSession(session);
-            return;
-        }
-
-        session.RequestKeyframe();
-        BindPlayer(session, hello);
-        ShowBadge(_player!, "Recovering");
+        };
+        _playback = playback;
+        playback.Start();
+        StartStats(session, playback);
+        Info.Visibility = Visibility.Collapsed;
     }
 
     // Detach first: the pointer Up it queues must go out before Bye.
@@ -122,19 +89,18 @@ public sealed partial class MainWindow : Window
     }
 
     // Once a second: frames in from the phone, frames played, frames dropped, keyframe requests, bitrate.
-    private void StartStats(ReceiverSession session)
+    private void StartStats(ReceiverSession session, VideoPlayback playback)
     {
-        long received = 0, pulled = 0, bytes = 0;
+        long received = 0, played = 0, bytes = 0;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) =>
         {
             var frames = session.Frames;
-            var played = _player?.Pulled ?? 0;
-            var playedDelta = played >= pulled ? played - pulled : played; // a replaced player restarts at 0
-            Stats.Text = $"in {frames.Received - received} fps · played {playedDelta} fps · " +
+            var total = playback.Played;
+            Stats.Text = $"in {frames.Received - received} fps · played {total - played} fps · " +
                 $"{(frames.Bytes - bytes) * 8 / 1_000_000.0:0.0} Mbit/s · dropped {frames.Discarded} · key requests {frames.KeyframeRequests}";
             received = frames.Received;
-            pulled = played;
+            played = total;
             bytes = frames.Bytes;
         };
         Stats.Visibility = Visibility.Visible;
@@ -190,13 +156,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowBadge(StreamPlayer player, string text)
+    private void ShowBadge(string text)
     {
-        if (_player == player)
-        {
-            Badge.Text = text;
-            Badge.Visibility = Visibility.Visible;
-        }
+        Badge.Text = text;
+        Badge.Visibility = Visibility.Visible;
     }
 
     private void StopPlayback(ReceiverSession session)
@@ -210,14 +173,13 @@ public sealed partial class MainWindow : Window
         _capture.Detach();
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = Visibility.Collapsed;
-        Video.SetMediaPlayer(null);
+        _playback?.Dispose();
+        _playback = null;
         Video.Visibility = Visibility.Collapsed;
         Badge.Visibility = Visibility.Collapsed;
         StopButton.Visibility = Visibility.Collapsed;
         SetFullscreen(false);
         Info.Visibility = Visibility.Visible;
-        _player?.Dispose();
-        _player = null;
         _playingSession = null;
     }
 
