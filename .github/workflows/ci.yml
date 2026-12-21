@@ -34,7 +34,14 @@ jobs:
         run: |
           $app = Start-Process artifacts/app/ScreenShare.App.exe -PassThru
           Start-Sleep -Seconds 20
-          if ($app.HasExited) { throw "App exited with code $($app.ExitCode)" }
+          if ($app.HasExited) {
+            Get-ChildItem artifacts/app -Filter *.pri | ForEach-Object { "pri: $($_.Name)" }
+            Get-ChildItem artifacts/app -Recurse -Filter *.xbf | ForEach-Object { "xbf: $($_.Name)" }
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } |
+              Where-Object ProviderName -in '.NET Runtime', 'Application Error', 'Windows Error Reporting' |
+              ForEach-Object { $_.Message }
+            throw "App exited with code $($app.ExitCode)"
+          }
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           $byProcess = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
