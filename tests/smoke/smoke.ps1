@@ -88,6 +88,10 @@ try {
     Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out RECT r);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
 public struct RECT { public int Left, Top, Right, Bottom; }
 '@
     $app.Refresh()
@@ -98,6 +102,49 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
     Write-Host "Client after resize: $($rect.Right)x$($rect.Bottom)"
     if ($rect.Bottom -gt [Math]::Floor($rect.Right * 640 / 288) + 1) { throw 'Window is too tall for the video' }
+
+    # Real mouse drags of the border: they must stop at the limit and leave the other dimension alone.
+    function Get-Rect {
+        $r = [Smoke.User32+RECT]::new()
+        [Smoke.User32]::GetWindowRect($window, [ref]$r) | Out-Null
+        $r
+    }
+
+    function Invoke-Drag([string]$Name, [int]$Width, [int]$Height, [scriptblock]$From, [scriptblock]$To) {
+        [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x0004) | Out-Null
+        [Smoke.User32]::SetForegroundWindow($window) | Out-Null
+        Start-Sleep -Seconds 1
+        $before = Get-Rect
+        $x, $y = & $From $before
+        $toX, $toY = & $To $before
+        [Smoke.User32]::SetCursorPos($x, $y) | Out-Null
+        Start-Sleep -Milliseconds 300
+        [Smoke.User32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        foreach ($step in 1..20) {
+            Start-Sleep -Milliseconds 30
+            [Smoke.User32]::SetCursorPos($x + ($toX - $x) * $step / 20, $y + ($toY - $y) * $step / 20) | Out-Null
+        }
+        Start-Sleep -Milliseconds 300
+        [Smoke.User32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Seconds 1
+        $after = Get-Rect
+        $client = [Smoke.User32+RECT]::new()
+        [Smoke.User32]::GetClientRect($window, [ref]$client) | Out-Null
+        $result = [pscustomobject]@{
+            Width = $after.Right - $after.Left; Height = $after.Bottom - $after.Top
+            WasWidth = $before.Right - $before.Left; WasHeight = $before.Bottom - $before.Top
+        }
+        Write-Host "$Name drag: $($result.WasWidth)x$($result.WasHeight) -> $($result.Width)x$($result.Height), client $($client.Right)x$($client.Bottom)"
+        if ($client.Bottom -gt [Math]::Floor($client.Right * 640 / 288) + 1) { throw "$Name drag made the window too tall" }
+        $result
+    }
+
+    $r = Invoke-Drag 'Right edge' 600 500 { param($b) ($b.Right - 4), (($b.Top + $b.Bottom) / 2) } { param($b) ($b.Left + 40), (($b.Top + $b.Bottom) / 2) }
+    if ($r.Width -ge $r.WasWidth -or $r.Height -ne $r.WasHeight) { throw 'Right edge drag must only narrow, and stop' }
+    $r = Invoke-Drag 'Corner' 600 500 { param($b) ($b.Right - 4), ($b.Bottom - 4) } { param($b) ($b.Left + 40), ($b.Bottom - 4) }
+    if ($r.Width -ge $r.WasWidth -or $r.Height -ne $r.WasHeight) { throw 'Sideways corner drag must only narrow, and stop' }
+    $r = Invoke-Drag 'Bottom edge' 250 400 { param($b) (($b.Left + $b.Right) / 2), ($b.Bottom - 4) } { param($b) (($b.Left + $b.Right) / 2), 740 }
+    if ($r.Height -le $r.WasHeight -or $r.Width -ne $r.WasWidth) { throw 'Bottom edge drag must only grow taller, and stop' }
 
     Send-Frame 6 ([byte[]]@())
     $tcp.Close()

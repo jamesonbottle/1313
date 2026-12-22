@@ -73,7 +73,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
 - Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use)
 - Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
-- Window limit - WM_SIZING through SetWindowSubclass, plus a resize after AppWindow.Changed for snaps; no bars above or below, side bars allowed; maximized and full screen not limited - OverlappedPresenter preferred minimum size (no aspect ratio); resizing only after the fact (jumps while dragging)
+- Window limit - WM_SIZING through SetWindowSubclass stops the drag (only the dragged size changes), plus a resize after AppWindow.Changed or WM_EXITSIZEMOVE for snaps; no bars above or below, side bars allowed; maximized and full screen not limited - OverlappedPresenter preferred minimum size (no aspect ratio); resizing only after the fact (jumps while dragging)
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
@@ -99,7 +99,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - docs/PROTOCOL.md - wire spec shared with 1414
 - .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed); on `debug` a pre-release `debug-N`
 - .gitattributes - .h264 as binary
-- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, makes the window too tall and expects it to shrink, expects the app to return to waiting
+- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, makes the window too tall and expects it to shrink, drags the border with the mouse and expects it to stop, expects the app to return to waiting
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
@@ -125,7 +125,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Playback/DecoderGate.cs - per decoder run: refuses frames before the first IDR; strictly increasing local timestamps; keyframe flag
 - Playback/RestartBudget.cs - at most 3 decoder restarts in any 10 s
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
-- Display/AspectLimit.cs - proposed window rectangle + dragged edge + video size → rectangle no taller than the video's shape
+- Display/AspectLimit.cs - current and proposed window rectangle + dragged edge + video size → rectangle no taller than the video's shape
 - Stats/StatsSample.cs - cumulative counters of a session at one moment
 - Stats/StatsReport.cs - two samples → stats panel text
 
@@ -155,7 +155,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - HelloMessageTests.cs - spec shape, round trip, limits, every invalid field, broken JSON
 - FrameQueueTests.cs - drop-until-IDR behavior, depth
 - StatsReportTests.cs - rates, totals, unreported values
-- AspectLimitTests.cs - every edge, rounding
+- AspectLimitTests.cs - stops per edge and corner, shrinking both, rounding
 - DecoderGateTests.cs - IDR gate, timestamps
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release

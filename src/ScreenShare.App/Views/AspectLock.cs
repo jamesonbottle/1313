@@ -9,19 +9,22 @@ using Windows.Win32.Foundation;
 
 namespace ScreenShare.App.Views;
 
-// While locked, the restored window cannot be made so tall that the video gets bars above and below.
-// Dragging is limited through WM_SIZING; sizes set another way (snap, other programs) are corrected
-// afterwards. Maximized and full screen are left alone. UI thread only; lives as long as the window.
+// While locked, dragging the window border stops where the video would get bars above and below.
+// WM_SIZING does the stopping. Sizes set without a drag (snap, other programs) are corrected
+// afterwards, never during one. Maximized and full screen are left alone. UI thread only.
 internal sealed unsafe class AspectLock
 {
     private const uint SizingMessage = 0x0214; // WM_SIZING
     private const uint DestroyedMessage = 0x0082; // WM_NCDESTROY
+    private const uint EnterSizeMoveMessage = 0x0231; // WM_ENTERSIZEMOVE
+    private const uint ExitSizeMoveMessage = 0x0232; // WM_EXITSIZEMOVE
     private const nuint SubclassId = 1;
 
     private readonly AppWindow _window;
     private GCHandle _self;
     private int _videoWidth;
     private int _videoHeight;
+    private bool _dragging;
 
     public AspectLock(Window window)
     {
@@ -50,7 +53,7 @@ internal sealed unsafe class AspectLock
     // Shrinks the height of a restored window that is too tall.
     private void Fit()
     {
-        if (_videoWidth == 0 ||
+        if (_dragging || _videoWidth == 0 ||
             _window.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored })
         {
             return;
@@ -72,10 +75,12 @@ internal sealed unsafe class AspectLock
             return;
         }
 
+        var position = _window.Position;
         var size = _window.Size;
         var client = _window.ClientSize;
         var limited = AspectLimit.Apply(
             edge,
+            new Bounds(position.X, position.Y, position.X + size.Width, position.Y + size.Height),
             new Bounds(rect->left, rect->top, rect->right, rect->bottom),
             size.Width - client.Width,
             size.Height - client.Height,
@@ -93,6 +98,16 @@ internal sealed unsafe class AspectLock
         if (message == SizingMessage)
         {
             self.Limit((SizingEdge)(int)wParam.Value, (RECT*)lParam.Value);
+        }
+        else if (message == EnterSizeMoveMessage)
+        {
+            self._dragging = true;
+        }
+        else if (message == ExitSizeMoveMessage)
+        {
+            // A drag to a screen edge snaps without WM_SIZING.
+            self._dragging = false;
+            self.Fit();
         }
         else if (message == DestroyedMessage)
         {

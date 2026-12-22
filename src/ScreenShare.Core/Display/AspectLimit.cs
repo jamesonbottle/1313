@@ -22,31 +22,23 @@ public static class AspectLimit
     public static int MaxHeight(int clientWidth, int videoWidth, int videoHeight) =>
         (int)((long)clientWidth * videoHeight / videoWidth);
 
-    // window = the proposed outer rectangle; frame = outer size minus client size.
-    // A side edge stops getting narrower; every other edge and corner stops getting taller.
+    // current = the outer rectangle now, proposed = where the drag wants it; frame = outer minus client size.
+    // The drag just stops at the limit: a size the user is not reducing is never reduced for them.
     public static Bounds Apply(
-        SizingEdge edge, Bounds window, int frameWidth, int frameHeight, int videoWidth, int videoHeight)
+        SizingEdge edge, Bounds current, Bounds proposed, int frameWidth, int frameHeight, int videoWidth, int videoHeight)
     {
-        var clientWidth = window.Right - window.Left - frameWidth;
-        var clientHeight = window.Bottom - window.Top - frameHeight;
-        var maxHeight = MaxHeight(clientWidth, videoWidth, videoHeight);
-        if (clientHeight <= maxHeight)
-        {
-            return window;
-        }
+        var height = proposed.Bottom - proposed.Top - frameHeight;
+        var kept = Math.Min(height, current.Bottom - current.Top - frameHeight);
 
-        if (edge is SizingEdge.Left or SizingEdge.Right)
-        {
-            // Rounded up, so that MaxHeight of the result is not below the height kept.
-            var width = (int)(((long)clientHeight * videoWidth + videoHeight - 1) / videoHeight) + frameWidth;
-            return edge == SizingEdge.Left
-                ? window with { Left = window.Right - width }
-                : window with { Right = window.Left + width };
-        }
+        // Rounded up, so that MaxHeight of the result is not below the height kept.
+        var minWidth = (int)(((long)kept * videoWidth + videoHeight - 1) / videoHeight);
+        var width = Math.Max(proposed.Right - proposed.Left - frameWidth, minWidth);
+        height = Math.Min(height, MaxHeight(width, videoWidth, videoHeight));
 
-        var height = maxHeight + frameHeight;
-        return edge is SizingEdge.Top or SizingEdge.TopLeft or SizingEdge.TopRight
-            ? window with { Top = window.Bottom - height }
-            : window with { Bottom = window.Top + height };
+        var movesLeft = edge is SizingEdge.Left or SizingEdge.TopLeft or SizingEdge.BottomLeft;
+        var movesTop = edge is SizingEdge.Top or SizingEdge.TopLeft or SizingEdge.TopRight;
+        var left = movesLeft ? proposed.Right - width - frameWidth : proposed.Left;
+        var top = movesTop ? proposed.Bottom - height - frameHeight : proposed.Top;
+        return new Bounds(left, top, left + width + frameWidth, top + height + frameHeight);
     }
 }
