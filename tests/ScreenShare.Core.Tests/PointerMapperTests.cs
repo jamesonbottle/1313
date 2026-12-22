@@ -58,4 +58,14 @@ public class PointerMapperTests
         Assert.Equal(short.MaxValue, PointerMapper.WheelToDy(120 * 20));
         Assert.Equal(short.MinValue, PointerMapper.WheelToDy(-120 * 20));
     }
+
+    [Fact]
+    public void Clamp_PutsAPointOnTheBarsOnTheVideoEdge()
+    {
+        // 100x200 video in a 300x200 view: bars 100 wide left and right.
+        Assert.Equal(new NormalizedPoint(0, 0), PointerMapper.Map(10, -5, 300, 200, 100, 200, clamp: true));
+        Assert.Equal(
+            new NormalizedPoint(ushort.MaxValue, ushort.MaxValue),
+            PointerMapper.Map(290, 250, 300, 200, 100, 200, clamp: true));
+    }
 }

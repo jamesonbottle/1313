@@ -16,7 +16,9 @@ public static class PointerMapper
     // One wheel notch scrolls 10% of the screen height.
     private const int DyPerNotch = 6554;
 
-    public static NormalizedPoint? Map(double x, double y, double viewWidth, double viewHeight, int videoWidth, int videoHeight)
+    // clamp = a point on the bars maps to the nearest video edge instead of nothing.
+    public static NormalizedPoint? Map(
+        double x, double y, double viewWidth, double viewHeight, int videoWidth, int videoHeight, bool clamp = false)
     {
         if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0)
         {
@@ -30,7 +32,7 @@ public static class PointerMapper
         var top = (viewHeight - height) / 2;
         var u = (x - left) / width;
         var v = (y - top) / height;
-        if (u < -Epsilon || u > 1 + Epsilon || v < -Epsilon || v > 1 + Epsilon)
+        if (!clamp && (u < -Epsilon || u > 1 + Epsilon || v < -Epsilon || v > 1 + Epsilon))
         {
             return null;
         }

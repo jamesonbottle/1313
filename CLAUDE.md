@@ -13,7 +13,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
 - [x] M4 Playback - rewritten 2026-12-22 (VideoPlayback, DecoderRun, DecoderGate, RestartBudget); CI smoke test green (run 50915694121); real phone screen not yet seen on the PC
 - [ ] M5 Polish - rewritten 2026-12-22 (Outbox: keyframe requests, control frames, Bye; Fullscreen); Stop button wiring kept; tick after a device check
-- [ ] M6 Input - InputMessage, PointerMapper, ReceiverSession.SendInput, PointerCapture, Control toggle written; tick after a device check (phone side: 1414 M6)
+- [ ] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; tick after a device check (phone side: 1414 M6)
 - [ ] M7 Encryption toggle - plaintext mode in ReceiverServer and ReceiverSession, TXT `tls`, switch in UI written, PlainTransportTests green; tick after a device check
 - [ ] M8 Video stats - not started; plan: one stats panel on the PC (extends the existing stats line): codec and decoder in use (name, hardware or software, if Media Foundation reports it), resolution, fps in and played, bitrate, dropped frames, keyframe requests, decode errors and player restarts, queue depth, latency estimate if measurable without protocol change; stays on `main` (not debug); platform check first - MediaPlayer.PlaybackSession and MediaStreamSource events, what Media Foundation exposes about the active decoder, before writing a counter
 - [ ] M9 Codec selection - not started; plan: phone lists its hardware H.264 and HEVC encoders and the user or a default picks one (example name `c2.qti.hevc.encoder`); PC lists its hardware decoders and picks one or lets Media Foundation choose; codec and decoder choice agreed in Hello and Accept (PROTOCOL.md change, edit both repos together); first step is the platform check below, log the result under Decisions
@@ -66,7 +66,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Pairing - 6-digit code shown on both screens, nothing persisted - saved pairing (later)
 - Mouse capture - WinUI pointer events on the player (PointerPressed, Moved, Released, WheelChanged; CapturePointer while a button is down) - Raw Input or low-level mouse hook (global, not needed)
 - Input transport - Pointer, Scroll, Nav frames on the existing TLS socket - second connection, Wi-Fi ADB (phone side uses an AccessibilityService, see 1414)
-- Letterbox mapping - PointerMapper maps against the video rectangle inside the element (Uniform stretch); clicks on the bars are ignored - map against the whole element
+- Letterbox mapping - PointerMapper maps against the video rectangle inside the element (Uniform stretch); clicks on the bars are ignored, a drag is clamped to the video edge - map against the whole element
 - Control consent - Control toggle on the PC, default off, usable only when Hello `input` is true - control always on when the phone allows it
 - Move rate - one Move per 16 ms at most - every mouse sample
 - Encryption toggle - PC-owned switch, on at every start and never persisted, advertised as DNS-SD TXT `tls` via the same DnsServiceRegister call - phone-side switch (listener must know the mode before the first byte); sniffing the first byte (custom stream wrapper)
@@ -109,7 +109,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; Parse validates every PROTOCOL.md limit (proto, name, size, fps, nonce) and throws InvalidDataException; optional `input` flag, default false
 - Protocol/VideoSample.cs - Video frame payload split into ptsUs and access unit; rejects short payloads and negative pts
 - Protocol/InputMessage.cs - Pointer, Scroll, Nav records; encode to frame payload (u16 and i16 big-endian)
-- Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; null outside it; wheel notch → Scroll dy
+- Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; outside it null, or the edge with clamp; wheel notch → Scroll dy
+- Input/TouchTracker.cs - left button state → Down, Move (one per 16 ms, last one kept), Up
+- Input/WheelAccumulator.cs - wheel deltas → whole notches
 - Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
 - Net/TlsCertificate.cs - per-run self-signed ECDSA cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
 - Net/ConsentRequest.cs - phone name, pairing code (null = plaintext), Allow, Deny; Decision task cancels if the phone leaves
@@ -129,7 +131,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - App.xaml, App.xaml.cs - entry; builds Core objects by hand (TlsCertificate, ReceiverServer, DnsSdAdvertiser); creates MainWindow; disposes on exit. rebuilds ReceiverServer and re-registers on encryption toggle
 - MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); VideoPlayback handles decode errors; GaveUp ends the session; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
 - ViewModels/MainViewModel.cs - PC name, status text, port. EncryptionEnabled, default true
-- Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → Pointer, wheel → Scroll, right → Back, middle → Home, X1 → Recents; sends Up on release, capture loss and session end; idle when Control is off
+- Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
 - Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
@@ -145,6 +147,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - FrameQueueTests.cs - drop-until-IDR behavior
 - DecoderGateTests.cs - IDR gate, timestamps
 - RestartBudgetTests.cs - limit and window expiry
+- TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release
+- WheelAccumulatorTests.cs - fractions, direction change
 - OutboxTests.cs - order, Bye last, refused after close, write failure
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
@@ -165,6 +169,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Publish - WinUI 3 gives folder output only; single-file EXE unsupported; without EnableMsixTooling the app.pri is missing and the app dies with 0xC000027B
 - Platform - always pass `-p:Platform=x64` for App
 - Pointer capture - call CapturePointer on press so Up still arrives outside the player; send Up on PointerCaptureLost
+- Chorded buttons - with one button held, another press or release arrives as PointerMoved; read button state, not event names
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation; mapping assumes the frame is the whole screen, so taps land wrong (v1)
