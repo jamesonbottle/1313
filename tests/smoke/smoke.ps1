@@ -1,5 +1,5 @@
 # Boots the published app, plays the part of a phone, and checks that video starts to play.
-param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus)
+param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus, [switch]$Hevc)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
@@ -36,12 +36,14 @@ function Send-Frame([byte]$Type, [byte[]]$Payload) {
     $tls.Flush()
 }
 
-# Splits the Annex B clip at access unit delimiters (NAL type 9).
+# Splits the Annex B clip at access unit delimiters (NAL type 9, in H.265 35).
 function Get-AccessUnits {
-    $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/clip.h264")
+    $clip = if ($Hevc) { 'clip.hevc' } else { 'clip.h264' }
+    $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/$clip")
     $starts = for ($i = 0; $i -lt $bytes.Length - 4; $i++) {
         if ($bytes[$i] -eq 0 -and $bytes[$i + 1] -eq 0 -and $bytes[$i + 2] -eq 0 -and $bytes[$i + 3] -eq 1 -and
-            ($bytes[$i + 4] -band 31) -eq 9) { $i }
+
+            $(if ($Hevc) { (($bytes[$i + 4] -shr 1) -band 63) -eq 35 } else { ($bytes[$i + 4] -band 31) -eq 9 })) { $i }
     }
     for ($k = 0; $k -lt $starts.Count; $k++) {
         $end = if ($k + 1 -lt $starts.Count) { $starts[$k + 1] } else { $bytes.Length }
@@ -106,7 +108,20 @@ try {
             $codecName = 'Opus'
         }
     }
+    if ($Hevc) { $hello = $hello.TrimEnd('}') + ',"videoCodec":"h265"}' }
     Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello))
+
+    # Without an HEVC decoder the app must reject by itself and say why; with one it asks as usual.
+    if ($Hevc) {
+        $answer = Wait-Element '^Allow$|HEVC Video Extensions'
+        if ($answer.Current.Name -ne 'Allow') {
+            if ($tls.ReadByte() -ne 3) { throw 'PC did not send Reject' }
+            Write-Host 'No HEVC decoder here: phone rejected, message shown. H.265 playback NOT tested.'
+            $tcp.Close()
+            return
+        }
+        Write-Host 'HEVC decoder present: testing playback'
+    }
 
     Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -142,7 +157,8 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     Write-Host "Video playing after $($script:sent) frames"
 
     # The stats panel fills once a second; the log shows what this machine's player reports.
-    $stats = Wait-Element '(?s)^H\.264 .* to decoder [1-9]' 15 -While $feed
+    $videoName = if ($Hevc) { '265' } else { '264' }
+    $stats = Wait-Element "(?s)^H\.$videoName .* to decoder [1-9]" 15 -While $feed
     Write-Host "Stats panel:`n$($stats.Current.Name)"
 
     # Video must keep flowing next to audio, not only start: watch it for a few more seconds.

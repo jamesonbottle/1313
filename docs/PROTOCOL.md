@@ -15,7 +15,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 | 01 | Hello | phone → PC | UTF-8 JSON |
 | 02 | Accept | PC → phone | empty |
 | 03 | Reject | PC → phone | empty |
-| 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 access unit |
+| 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 or H.265 access unit |
 | 05 | RequestKeyframe | PC → phone | empty |
 | 06 | Bye | either | empty |
 | 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
@@ -32,6 +32,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
 - input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
 - audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2; codec `"aac"` or `"opus"`, absent = `"aac"`, opus only at 48000; anything else = protocol error
+- videoCodec - optional, absent = `"h264"`; `"h264"` or `"h265"`; anything else = protocol error; fixed for the session
 - nonce - 16 random bytes from the phone, hex encoded
 
 ## Encryption
@@ -63,9 +64,11 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 ## Video format
 
-- Codec - H.264, Annex B byte stream, one access unit per Video frame
+- Codec - H.264, or H.265 when Hello `videoCodec` says so; Annex B byte stream, one access unit per Video frame: a whole picture with every slice and tile of it
+- H.265 without a decoder - PC sends Reject, no consent dialog, and tells its user why
 - Payload - 8-byte ptsUs, then at least 1 byte of access unit; shorter = protocol error
-- Parameter sets - SPS and PPS prepended to every IDR frame
+- Parameter sets - prepended to every keyframe, before its first slice only: SPS and PPS (H.264); VPS, SPS and PPS (H.265)
+- Keyframe - H.264 NAL type 5 (IDR); H.265 NAL types 16 to 21 (IRAP)
 - Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
 - Timestamps - ptsUs = microseconds since capture start, monotonic; same clock and zero as audio
 
