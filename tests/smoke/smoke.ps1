@@ -3,7 +3,16 @@ param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
+# With audio, record the app's .NET exceptions, to say why it dropped the phone if it does.
+$trace = Join-Path ([IO.Path]::GetTempPath()) 'screenshare-exceptions.nettrace'
+if ($Audio) {
+    $env:DOTNET_EnableEventPipe = '1'
+    $env:DOTNET_EventPipeConfig = 'Microsoft-Windows-DotNETRuntime:0x8000:4'
+    $env:DOTNET_EventPipeOutputPath = $trace
+}
 $app = Start-Process $AppPath -PassThru
+# The second copy must not write over the trace.
+$env:DOTNET_EnableEventPipe = $null
 
 function Get-Elements {
     if ($app.HasExited) {
@@ -112,6 +121,12 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     $script:heard = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $feed = {
+        # What the PC says: 5 = keyframe request (a decoder restart or a drop), 6 = Bye (it gave up or was stopped).
+        while ($tcp.Available -gt 0) {
+            $header = [byte[]]::new(5)
+            $tls.ReadExactly($header, 0, 5)
+            Write-Host "PC sent frame $($header[0]) at video frame $($script:sent)"
+        }
         # Everything that is due by now, looping the clip.
         while ($Audio -and $script:heard -lt $clock.Elapsed.TotalSeconds * 48000 / 1024) {
             Send-Frame 16 ((Get-Pts ($script:heard * 1024 * 1000000 / 48000)) + $tones[$script:heard % $tones.Count])
@@ -166,6 +181,25 @@ public struct RECT { public int Left, Top, Right, Bottom; }
 catch {
     Write-Host "Failed after $($script:sent) video frames. App exited: $($app.HasExited)"
     if (-not $app.HasExited) { Get-Elements | ForEach-Object { Write-Host "  $($_.Current.Name)" } }
+    try {
+        while (($type = $tls.ReadByte()) -ge 0) {
+            Write-Host "PC sent frame $type"
+            $tls.ReadExactly([byte[]]::new(4), 0, 4)
+        }
+        Write-Host 'PC closed the connection'
+    }
+    catch { Write-Host "Reading from the PC: $($_.Exception.Message)" }
+    if ($Audio) {
+        # The trace is complete once the process has ended; its strings are UTF-16.
+        if (-not $app.HasExited) { $app.CloseMainWindow() | Out-Null; $app.WaitForExit(15000) | Out-Null }
+        if (Test-Path $trace) {
+            $text = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($trace))
+            $odd = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($trace), 1, (Get-Item $trace).Length - 1)
+            [regex]::Matches("$text`n$odd", '[\x20-\x7E]{6,}').Value |
+                Group-Object | ForEach-Object { Write-Host "  trace ($($_.Count)x): $($_.Name)" }
+        }
+        else { Write-Host 'No exception trace was written' }
+    }
     throw
 }
 finally {
