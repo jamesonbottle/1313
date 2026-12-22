@@ -2,3 +2,7 @@ DnsServiceRegister
 DnsServiceDeRegister
 DnsServiceConstructInstance
 DnsServiceFreeInstance
+SetWindowSubclass
+DefSubclassProc
+RemoveWindowSubclass
+RECT

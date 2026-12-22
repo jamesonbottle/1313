@@ -84,6 +84,21 @@ try {
     $stats = Wait-Element '(?s)^H\.264 .* to decoder [1-9]' 15 -While $feed
     Write-Host "Stats panel:`n$($stats.Current.Name)"
 
+    # A window made far too tall for the 288x640 video must shrink back to its shape.
+    Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out RECT r);
+public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+    $app.Refresh()
+    $window = $app.MainWindowHandle
+    if (-not [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 250, 700, 0x0004)) { throw 'Resize failed' }
+    Start-Sleep -Seconds 2
+    $rect = [Smoke.User32+RECT]::new()
+    [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
+    Write-Host "Client after resize: $($rect.Right)x$($rect.Bottom)"
+    if ($rect.Bottom -gt [Math]::Floor($rect.Right * 640 / 288) + 1) { throw 'Window is too tall for the video' }
+
     Send-Frame 6 ([byte[]]@())
     $tcp.Close()
     Wait-Element '^Waiting for a phone$' | Out-Null

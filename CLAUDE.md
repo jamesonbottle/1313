@@ -6,8 +6,8 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 ## Status (update every session)
 
 - State - M1 to M8 done; all features work on devices (user check 2026-12-22)
-- Untested - nothing known; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - M9 FPS and bitrate controls
+- Untested - M9 and the window limit on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 and the window limit on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -16,9 +16,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; checked on devices (phone side: 1414 M6)
 - [x] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; checked on devices
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
-- [ ] M9 FPS and bitrate controls - not started; plan: the user picks fps and bitrate instead of the fixed 30 fps and size-derived 2-12 Mbit/s; the stats panel confirms the result; phone side is 1414 M9
-  - Decide first - which side owns the controls (phone, PC or both), the choices offered, whether they change mid-stream or only before a session, whether they persist
-  - Platform check first (PC) - does MediaStreamSource take a new fps mid-stream; PROTOCOL.md fixes fps for the session and unknown frame types close the socket, so PC-side or live fps control needs a protocol change (edit both repos together)
+- [ ] M9 FPS, resolution and bitrate controls - written 2026-12-22; controls are on the phone (1414 M9), set before a session; no PC code or protocol change needed (Hello carries width, height, fps); tick after a device check
 
 ## Rules
 
@@ -75,6 +73,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
 - Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use)
 - Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
+- Window limit - WM_SIZING through SetWindowSubclass, plus a resize after AppWindow.Changed for snaps; no bars above or below, side bars allowed; maximized and full screen not limited - OverlappedPresenter preferred minimum size (no aspect ratio); resizing only after the fact (jumps while dragging)
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
@@ -100,7 +99,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - docs/PROTOCOL.md - wire spec shared with 1414
 - .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed); on `debug` a pre-release `debug-N`
 - .gitattributes - .h264 as binary
-- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, expects the app to return to waiting
+- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, makes the window too tall and expects it to shrink, expects the app to return to waiting
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
@@ -126,6 +125,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Playback/DecoderGate.cs - per decoder run: refuses frames before the first IDR; strictly increasing local timestamps; keyframe flag
 - Playback/RestartBudget.cs - at most 3 decoder restarts in any 10 s
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
+- Display/AspectLimit.cs - proposed window rectangle + dragged edge + video size → rectangle no taller than the video's shape
 - Stats/StatsSample.cs - cumulative counters of a session at one moment
 - Stats/StatsReport.cs - two samples → stats panel text
 
@@ -140,6 +140,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ViewModels/MainViewModel.cs - PC name, status text, port. EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
 - Views/StatsPanel.cs - once a second while playing: reads the counters and shows StatsReport in the bottom-right text
+- Views/AspectLock.cs - window subclass and size watcher that apply AspectLimit while video plays
 - Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
@@ -154,6 +155,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - HelloMessageTests.cs - spec shape, round trip, limits, every invalid field, broken JSON
 - FrameQueueTests.cs - drop-until-IDR behavior, depth
 - StatsReportTests.cs - rates, totals, unreported values
+- AspectLimitTests.cs - every edge, rounding
 - DecoderGateTests.cs - IDR gate, timestamps
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release

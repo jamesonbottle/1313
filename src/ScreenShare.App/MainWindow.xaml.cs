@@ -17,6 +17,7 @@ public sealed partial class MainWindow : Window
     private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
     private readonly StatsPanel _stats;
+    private readonly AspectLock _aspect;
     private int _shownPort;
     private readonly Fullscreen _fullscreen;
 
@@ -27,6 +28,7 @@ public sealed partial class MainWindow : Window
         _capture = new PointerCapture(Video);
         _fullscreen = new Fullscreen(AppWindow);
         _stats = new StatsPanel(Stats);
+        _aspect = new AspectLock(this);
     }
 
     public MainViewModel ViewModel { get; }
@@ -98,6 +100,7 @@ public sealed partial class MainWindow : Window
         _playback = playback;
         playback.Start();
         _stats.Start(session.Frames, playback);
+        _aspect.Lock(hello.Width, hello.Height);
         Info.Visibility = Visibility.Collapsed;
     }
 
@@ -151,6 +154,7 @@ public sealed partial class MainWindow : Window
         }
 
         _stats.Stop();
+        _aspect.Unlock();
         _capture.Detach();
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = Visibility.Collapsed;
