@@ -10,23 +10,24 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
     private string _address = "";
     private int _port;
 
-    private bool _encryptionEnabled = true;
+    private bool _unencrypted;
 
     public string PcName { get; } = pcName;
 
-    public bool EncryptionEnabled
+    // True while the running session is plaintext (the phone's choice).
+    public bool Unencrypted
     {
-        get => _encryptionEnabled;
+        get => _unencrypted;
         set
         {
-            if (SetProperty(ref _encryptionEnabled, value))
+            if (SetProperty(ref _unencrypted, value))
             {
                 OnPropertyChanged(nameof(UnencryptedVisibility));
             }
         }
     }
 
-    public Visibility UnencryptedVisibility => _encryptionEnabled ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility UnencryptedVisibility => _unencrypted ? Visibility.Visible : Visibility.Collapsed;
 
     public string Status
     {
@@ -34,7 +35,7 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
         private set => SetProperty(ref _status, value);
     }
 
-    // Port for the phone's manual entry, used when discovery does not work on a network.
+    // The listening port, for firewall checks and the CI smoke test.
     public string Address
     {
         get => _address;

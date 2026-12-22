@@ -3,8 +3,8 @@
 Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same session.
 
 - Roles - PC listens and advertises; phone connects and sends video
-- Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; TXT `tls` = `1` or `0`
-- Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only per Encryption toggle
+- Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; no TXT keys
+- Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only when the phone user turns encryption off
 - Frame - `type u8 | length u32 big-endian | payload`; payload over 8 MiB, unknown or reserved type = protocol error, close socket
 
 ## Frame types
@@ -28,15 +28,14 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - name - phone display name shown in the consent dialog
 - width, height, fps - fixed for the whole session
 - Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
-- input - optional, absent = false; true only when the phone user allowed PC control, the input service is running and the link is TLS
+- input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
 - nonce - 16 random bytes from the phone, hex encoded
 
-## Encryption toggle
+## Encryption
 
-- Owner - PC; switch only while no session runs; on at every app start, never persisted; PC restarts listener and DNS-SD registration on change
-- Advertise - TXT `tls=0` when off, `tls=1` when on; absent or any other value = on
-- Plaintext - same frames directly on TCP, no TLS; phone connects this way only when TXT says `0` and the phone user confirmed
-- Manual host:port - dev fallback has no TXT; phone has its own Encrypted switch, default on
+- Owner - phone; its Encryption switch, on at every app start, never persisted
+- Detection - one listener; PC peeks the first byte: `0x16` (TLS handshake) = TLS, `0x01` (Hello frame) = plaintext, anything else = close
+- Plaintext - same frames directly on TCP, no TLS; phone connects this way only after its user confirmed
 - No pairing code - there is no cert to bind to; PC consent shows an unencrypted warning instead
 - Input control - off in plaintext; phone sends `input` false, PC never sends 07-09
 - Risk - anyone on the LAN can watch the stream or pose as the PC
@@ -75,7 +74,8 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Scroll - swipe from (x, y) by dy; dy is a signed fraction of height on the same 65535 scale; dy > 0 = finger moves down; PC chooses the distance
 - Nav actions - 0 Back, 1 Home, 2 Recents
 - Mouse mapping - left button = Pointer, wheel = Scroll, right button = Back, middle button = Home, X1 button = Recents
-- Stop - phone user can turn control off any time; phone then drops 07-09 and does not end the session
+- Consent - PC user's Control toggle, off at every session start
+- Stop - turning the phone's accessibility service off ends control; the session goes on
 
 ## Not in v1
 

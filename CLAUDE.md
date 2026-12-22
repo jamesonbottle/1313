@@ -5,20 +5,21 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done; all features work on devices (user check 2026-12-22)
-- Untested - nothing known; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - M9 FPS and bitrate controls
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M10 done
+- Untested - M10 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M10 on devices, then M9 custom bitrate and resolution, 30 or 60 fps
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
 - [x] M4 Playback - rewritten 2026-12-22 (VideoPlayback, DecoderRun, DecoderGate, RestartBudget); CI smoke test green (run 50915694121); checked on devices
 - [x] M5 Polish - rewritten 2026-12-22 (Outbox: keyframe requests, control frames, Bye; Fullscreen); Stop button wiring kept; checked on devices
 - [x] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; checked on devices (phone side: 1414 M6)
-- [x] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; checked on devices
+- [x] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; checked on devices; superseded by M10
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
-- [ ] M9 FPS and bitrate controls - not started; plan: the user picks fps and bitrate instead of the fixed 30 fps and size-derived 2-12 Mbit/s; the stats panel confirms the result; phone side is 1414 M9
-  - Decide first - which side owns the controls (phone, PC or both), the choices offered, whether they change mid-stream or only before a session, whether they persist
-  - Platform check first (PC) - does MediaStreamSource take a new fps mid-stream; PROTOCOL.md fixes fps for the session and unknown frame types close the socket, so PC-side or live fps control needs a protocol change (edit both repos together)
+- [ ] M9 Custom bitrate and resolution, 30 or 60 fps - not started; plan: the user enters a custom bitrate and resolution instead of the size-derived 2-12 Mbit/s and size, and picks 30 or 60 fps (no other rates); the stats panel confirms the result; phone side is 1414 M9
+  - Decide first - which side owns the controls (phone, PC or both), whether they change mid-stream or only before a session, whether they persist
+  - Platform check first (PC) - MediaStreamSource at 60 fps and large sizes; FrameQueue holds 16 frames (about 0.27 s at 60 fps); Hello already carries size and fps, so before-session phone controls need no protocol change; PC-side or live control does (edit both repos together)
+- [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
 
 ## Rules
 
@@ -70,7 +71,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Letterbox mapping - PointerMapper maps against the video rectangle inside the element (Uniform stretch); clicks on the bars are ignored, a drag is clamped to the video edge - map against the whole element
 - Control consent - Control toggle on the PC, default off, usable only when Hello `input` is true - control always on when the phone allows it
 - Move rate - one Move per 16 ms at most - every mouse sample
-- Encryption toggle - PC-owned switch, on at every start and never persisted, advertised as DNS-SD TXT `tls` via the same DnsServiceRegister call - phone-side switch (listener must know the mode before the first byte); sniffing the first byte (custom stream wrapper)
+- Encryption mode - chosen on the phone; PC peeks the first byte with Socket.ReceiveAsync(SocketFlags.Peek): TLS record or Hello frame - second listener and port, custom stream wrapper, TXT flag
 - Plaintext link - same frames on a plain NetworkStream, no SslStream - a separate plaintext protocol
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
 - Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use)
@@ -118,10 +119,10 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/PairingCode.cs - 6-digit code from certSha256 + nonce; must match the PROTOCOL.md test vector
 - Net/TlsCertificate.cs - per-run self-signed ECDSA cert (CertificateRequest); re-imported from PFX so Schannel can use the key; exposes SHA-256 of DER
 - Net/ConsentRequest.cs - phone name, pairing code (null = plaintext), Allow, Deny; Decision task cancels if the phone leaves
-- Net/ReceiverServer.cs - TcpListener accept loop; SslStream (TLS 1.3) handshake with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject. `encrypted: false` uses the plain NetworkStream
+- Net/ReceiverServer.cs - TcpListener accept loop; peeks the first byte: SslStream (TLS 1.3) handshake or plain NetworkStream, with timeout; exposes Port; raises SessionStarted before each session runs; one session at a time, extra clients get Reject
 - Net/Outbox.cs - the only writer of a session stream: non-blocking Post in order, CloseAsync appends Bye and drains within a timeout, a failed write ends the session
 - Net/IServiceAdvertiser.cs - register and unregister the listener; implemented by DnsSdAdvertiser
-- Net/ReceiverHost.cs - listener, advertisement and mode changed together; refuses during a session; raises Changed and SessionStarted
+- Net/ReceiverHost.cs - listener and advertisement: Listen, AdvertiseAsync, withdraw on dispose; raises SessionStarted
 - Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() drains queued control frames, then sends Bye; RequestKeyframe() for decode errors; all writes go through Outbox; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
 - Playback/DecoderGate.cs - per decoder run: refuses frames before the first IDR; strictly increasing local timestamps; keyframe flag
 - Playback/RestartBudget.cs - at most 3 decoder restarts in any 10 s
@@ -135,14 +136,14 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
-- App.xaml, App.xaml.cs - entry; builds TlsCertificate, DnsSdAdvertiser and ReceiverHost by hand; creates MainWindow; passes the encryption switch to the host; disposes on exit
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); VideoPlayback handles decode errors; GaveUp ends the session; Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
-- ViewModels/MainViewModel.cs - PC name, status text, port. EncryptionEnabled, default true
+- App.xaml, App.xaml.cs - entry; builds TlsCertificate, DnsSdAdvertiser and ReceiverHost by hand; creates MainWindow; listens, then advertises; disposes on exit
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); VideoPlayback handles decode errors; GaveUp ends the session; Control toggle (shown only when Hello `input` is true, off at every session start); Unencrypted badge during a plaintext session
+- ViewModels/MainViewModel.cs - PC name, status text, port, Unencrypted
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
 - Views/StatsPanel.cs - once a second while playing: reads the counters and shows StatsReport in the bottom-right text
 - Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
-- Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
+- Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
 - Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
 
@@ -158,13 +159,13 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release
 - WheelAccumulatorTests.cs - fractions, direction change
-- ReceiverHostTests.cs - mode switch, failed unregister, dispose right after start, refused during a session
+- ReceiverHostTests.cs - advertised port, failed unregister, dispose right after start
 - OutboxTests.cs - order, Bye last, refused after close, write failure
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
-- PlainTransportTests.cs - loopback without TLS: Hello → consent (null code) → Accept → Video; SendInput refused; TLS client against a plaintext listener fails cleanly
+- PlainTransportTests.cs - plaintext loopback: Hello → consent (null code) → Accept → Video; SendInput refused; TLS on the same listener; unknown first byte closed
 
 ## Gotchas
 
@@ -183,7 +184,6 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation; mapping assumes the frame is the whole screen, so taps land wrong (v1)
-- Encryption toggle - changes the listener port; only switch while Waiting; never touch it mid-session
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual
 - FrameQueue - SingleWriter (readers may overlap while a player is replaced): call Offer from the session read loop only; KeyframeRequested fires on that thread, so the handler must not block (Outbox.Post does not)
 - Frame writes - FrameCodec.WriteAsync is one write per frame but not thread-safe (SslStream rejects concurrent writes); send every frame type through Outbox.Post

@@ -4,7 +4,7 @@ namespace ScreenShare.Core.Net;
 public interface IServiceAdvertiser
 {
     // Replaces any earlier registration.
-    Task RegisterAsync(int port, bool encrypted);
+    Task RegisterAsync(int port);
 
     Task UnregisterAsync();
 }

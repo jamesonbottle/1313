@@ -19,7 +19,6 @@ public partial class App : Application
     {
         var viewModel = new MainViewModel(DnsSdAdvertiser.InstanceName);
         _window = new MainWindow(viewModel);
-        _window.EncryptionChanged += encrypted => _ = SwitchAsync(viewModel, encrypted);
         _window.Closed += (_, _) => Shutdown();
         _window.Activate();
 
@@ -27,30 +26,10 @@ public partial class App : Application
         {
             _certificate = TlsCertificate.CreateSelfSigned();
             _host = new ReceiverHost(_certificate, new DnsSdAdvertiser());
-        }
-        catch (Exception ex)
-        {
-            viewModel.ShowError(ex.Message);
-            return;
-        }
-
-        _host.SessionStarted += _window.Attach;
-        _host.Changed += () => _window.ShowListener(_host);
-
-        // Encryption is on at every start and never persisted.
-        await SwitchAsync(viewModel, encrypted: true);
-    }
-
-    private async Task SwitchAsync(MainViewModel viewModel, bool encrypted)
-    {
-        if (_host is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await _host.SwitchAsync(encrypted);
+            _host.SessionStarted += _window.Attach;
+            _host.Listen();
+            viewModel.ShowWaiting(_host.Port);
+            await _host.AdvertiseAsync();
         }
         catch (Exception ex)
         {

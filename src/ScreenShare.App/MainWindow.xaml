@@ -29,16 +29,8 @@
                 HorizontalAlignment="Center"
                 Opacity="0.6"
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
-            <ToggleSwitch
-                x:Name="EncryptionSwitch"
-                HorizontalAlignment="Center"
-                IsEnabled="False"
-                IsOn="True"
-                OffContent="Encryption off"
-                OnContent="Encryption on"
-                Toggled="OnEncryptionToggled" />
         </StackPanel>
-        <!-- Always visible while encryption is off, also over the video. -->
+        <!-- Always visible during an unencrypted session, also over the video. -->
         <TextBlock
             Margin="8"
             HorizontalAlignment="Left"

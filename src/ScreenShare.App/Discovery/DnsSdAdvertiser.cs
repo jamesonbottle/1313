@@ -22,13 +22,13 @@ public sealed class DnsSdAdvertiser : IServiceAdvertiser
     // PC name as it appears in the phone's list (one DNS label).
     public static string InstanceName { get; } = ToLabel(Dns.GetHostName());
 
-    // Replaces any earlier registration. `encrypted` becomes TXT tls=1 or tls=0.
-    public async Task RegisterAsync(int port, bool encrypted)
+    // Replaces any earlier registration.
+    public async Task RegisterAsync(int port)
     {
         await UnregisterAsync().ConfigureAwait(false);
 
         var registration = new Registration();
-        var completion = registration.Start(checked((ushort)port), encrypted);
+        var completion = registration.Start(checked((ushort)port));
         var status = await completion.WaitAsync(CompletionTimeout).ConfigureAwait(false);
         if (status != 0)
         {
@@ -68,21 +68,14 @@ public sealed class DnsSdAdvertiser : IServiceAdvertiser
         private GCHandle _self;
         private TaskCompletionSource<uint> _completion = NewCompletion();
 
-        public Task<uint> Start(ushort port, bool encrypted)
+        public Task<uint> Start(ushort port)
         {
-            var key = "tls";
-            var value = encrypted ? "1" : "0";
             fixed (char* serviceName = $"{InstanceName}.{ServiceType}")
             fixed (char* hostName = $"{InstanceName}.local")
-            fixed (char* keyPointer = key)
-            fixed (char* valuePointer = value)
             {
-                var keys = stackalloc Windows.Win32.Foundation.PCWSTR[] { keyPointer };
-                var values = stackalloc Windows.Win32.Foundation.PCWSTR[] { valuePointer };
-
-                // Copies every string, so nothing has to stay pinned afterwards.
+                // Copies every string, so nothing has to stay pinned afterwards. No TXT record.
                 _instance = PInvoke.DnsServiceConstructInstance(
-                    serviceName, hostName, null, null, port, 0, 0, 1, keys, values);
+                    serviceName, hostName, null, null, port, 0, 0, 0, null, null);
             }
 
             if (_instance is null)

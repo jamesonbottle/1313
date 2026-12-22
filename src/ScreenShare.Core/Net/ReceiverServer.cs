@@ -6,13 +6,14 @@ using ScreenShare.Core.Protocol;
 
 namespace ScreenShare.Core.Net;
 
-// Listens for phones, does the TLS 1.3 handshake (unless plaintext), and hands each connection to a ReceiverSession.
+// Listens for phones, takes TLS 1.3 or plaintext as each phone chooses, and hands each connection to a ReceiverSession.
 // One session at a time: a second phone gets Reject and is closed.
 // The accept loop owns the listener and the connections; DisposeAsync only cancels it and waits.
 public sealed class ReceiverServer : IAsyncDisposable
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan RejectTimeout = TimeSpan.FromSeconds(2);
+    private const byte TlsHandshakeRecord = 0x16;
 
     private readonly TlsCertificate _certificate;
     private readonly TcpListener _listener;
@@ -22,17 +23,13 @@ public sealed class ReceiverServer : IAsyncDisposable
     private int _busy;
 
     // port 0 = let the OS choose; read Port after Start.
-    // encrypted false = plaintext frames straight on TCP (docs/PROTOCOL.md "Encryption toggle").
-    public ReceiverServer(TlsCertificate certificate, int port = 0, bool encrypted = true)
+    public ReceiverServer(TlsCertificate certificate, int port = 0)
     {
         _certificate = certificate;
-        Encrypted = encrypted;
         _listener = TcpListener.Create(port);
     }
 
     public int Port => _port;
-
-    public bool Encrypted { get; }
 
     // Raised before the session runs; attach ConsentRequested and Ended here.
     public event Action<ReceiverSession>? SessionStarted;
@@ -94,7 +91,8 @@ public sealed class ReceiverServer : IAsyncDisposable
             try
             {
                 client.NoDelay = true;
-                await using var stream = await OpenAsync(client, ct);
+                var (opened, certSha256) = await OpenAsync(client, ct);
+                await using var stream = opened;
                 if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
                 {
                     await RejectAsync(stream, ct);
@@ -103,7 +101,7 @@ public sealed class ReceiverServer : IAsyncDisposable
 
                 try
                 {
-                    var session = new ReceiverSession(stream, Encrypted ? _certificate.Sha256 : null);
+                    var session = new ReceiverSession(stream, certSha256);
                     SessionStarted?.Invoke(session);
                     await session.RunAsync(ct);
                 }
@@ -119,16 +117,30 @@ public sealed class ReceiverServer : IAsyncDisposable
         }
     }
 
-    private async Task<Stream> OpenAsync(TcpClient client, CancellationToken ct)
+    // The phone picks the mode (docs/PROTOCOL.md "Encryption"): its first byte is a TLS handshake record
+    // or a plaintext Hello frame. Peeking leaves the byte for whoever reads next.
+    // CertSha256 is null on a plaintext link.
+    private async Task<(Stream Stream, byte[]? CertSha256)> OpenAsync(TcpClient client, CancellationToken ct)
     {
-        if (!Encrypted)
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(HandshakeTimeout);
+        var first = new byte[1];
+        if (await client.Client.ReceiveAsync(first.AsMemory(), SocketFlags.Peek, timeout.Token) == 0)
         {
-            return client.GetStream();
+            throw new EndOfStreamException("The phone closed before sending anything.");
+        }
+
+        if (first[0] == (byte)FrameType.Hello)
+        {
+            return (client.GetStream(), null);
+        }
+
+        if (first[0] != TlsHandshakeRecord)
+        {
+            throw new InvalidDataException("Neither TLS nor a Hello frame.");
         }
 
         var ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(HandshakeTimeout);
         await ssl.AuthenticateAsServerAsync(
             new SslServerAuthenticationOptions
             {
@@ -137,7 +149,7 @@ public sealed class ReceiverServer : IAsyncDisposable
                 ClientCertificateRequired = false,
             },
             timeout.Token);
-        return ssl;
+        return (ssl, _certificate.Sha256);
     }
 
     // Closing with the phone's Hello still unread can reset the connection before it reads Reject,

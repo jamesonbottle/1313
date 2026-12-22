@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
 using ScreenShare.Core.Net;
 using ScreenShare.Core.Protocol;
@@ -23,7 +22,7 @@ public class PlainTransportTests : IAsyncLifetime
     public ValueTask InitializeAsync()
     {
         _certificate = TlsCertificate.CreateSelfSigned();
-        _server = new ReceiverServer(_certificate, encrypted: false);
+        _server = new ReceiverServer(_certificate);
         _server.SessionStarted += session =>
             session.ConsentRequested += request => _asked.TrySetResult((session, request));
         _server.Start();
@@ -58,14 +57,35 @@ public class PlainTransportTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TlsClient_AgainstPlaintextListener_Fails()
+    public async Task SameListener_AlsoServesTls_WithAPairingCode()
+    {
+        using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
+        await phone.SendHelloAsync(new HelloMessage("Pixel 9", 1080, 2400, 30, false, new byte[16]));
+
+        var (session, request) = await _asked.Task.WaitAsync(Timeout, Ct);
+
+        Assert.True(session.Encrypted);
+        Assert.Equal(PairingCode.Compute(phone.CertSha256, new byte[16]), request.Code);
+        request.Deny();
+    }
+
+    [Fact]
+    public async Task UnknownFirstByte_IsClosedWithoutASession()
     {
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, _server.Port, Ct);
-        await using var ssl = new SslStream(client.GetStream(), false, (_, _, _, _) => true);
+        var stream = client.GetStream();
+        await stream.WriteAsync(new byte[] { 0x47 }, Ct);
 
-        await Assert.ThrowsAnyAsync<Exception>(
-            () => ssl.AuthenticateAsClientAsync("screenshare.test").WaitAsync(Timeout, Ct));
+        // A clean close or a reset, depending on the OS.
+        try
+        {
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], Ct).AsTask().WaitAsync(Timeout, Ct));
+        }
+        catch (IOException)
+        {
+        }
+
         Assert.False(_asked.Task.IsCompleted);
     }
 }

@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using ScreenShare.Core.Net;
 using Xunit;
 
@@ -7,17 +5,15 @@ namespace ScreenShare.Core.Tests;
 
 public class ReceiverHostTests
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
     private sealed class FakeAdvertiser : IServiceAdvertiser
     {
-        public List<(int Port, bool Encrypted)> Registered { get; } = [];
+        public List<int> Registered { get; } = [];
 
         public bool FailUnregister { get; set; }
 
-        public Task RegisterAsync(int port, bool encrypted)
+        public Task RegisterAsync(int port)
         {
-            Registered.Add((port, encrypted));
+            Registered.Add(port);
             return Task.CompletedTask;
         }
 
@@ -26,23 +22,19 @@ public class ReceiverHostTests
     }
 
     [Fact]
-    public async Task Switch_RegistersTheListenerItStarted_EvenIfUnregisterFails()
+    public async Task Advertise_RegistersTheListeningPort_AndDisposeClosesEvenIfUnregisterFails()
     {
         using var certificate = TlsCertificate.CreateSelfSigned();
-        var advertiser = new FakeAdvertiser();
-        await using var host = new ReceiverHost(certificate, advertiser);
+        var advertiser = new FakeAdvertiser { FailUnregister = true };
+        var host = new ReceiverHost(certificate, advertiser);
 
-        await host.SwitchAsync(true);
-        Assert.Equal((host.Port, true), advertiser.Registered[^1]);
-        await host.SwitchAsync(true); // already there
-        Assert.Single(advertiser.Registered);
+        host.Listen();
+        await host.AdvertiseAsync();
+        Assert.NotEqual(0, host.Port);
+        Assert.Equal([host.Port], advertiser.Registered);
 
-        advertiser.FailUnregister = true;
-        await host.SwitchAsync(false);
-
-        Assert.False(host.Encrypted);
-        Assert.Equal((host.Port, false), advertiser.Registered[^1]);
-        Assert.True(host.CanSwitch);
+        await host.DisposeAsync();
+        Assert.Equal(0, host.Port);
     }
 
     [Fact]
@@ -55,35 +47,5 @@ public class ReceiverHostTests
             server.Start();
             await server.DisposeAsync();
         }
-    }
-
-    [Fact]
-    public async Task Switch_IsRefusedDuringASession()
-    {
-        using var certificate = TlsCertificate.CreateSelfSigned();
-        var advertiser = new FakeAdvertiser();
-        await using var host = new ReceiverHost(certificate, advertiser);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        host.SessionStarted += session =>
-        {
-            session.Ended += _ => ended.TrySetResult();
-            started.TrySetResult();
-        };
-        await host.SwitchAsync(false);
-
-        using (var phone = new TcpClient())
-        {
-            await phone.ConnectAsync(IPAddress.Loopback, host.Port, Ct);
-            await started.Task.WaitAsync(Ct);
-
-            Assert.False(host.CanSwitch);
-            await host.SwitchAsync(true);
-            Assert.False(host.Encrypted);
-            Assert.Single(advertiser.Registered);
-        }
-
-        await ended.Task.WaitAsync(Ct);
-        Assert.True(host.CanSwitch);
     }
 }
