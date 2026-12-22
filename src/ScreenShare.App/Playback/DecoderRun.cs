@@ -36,7 +36,7 @@ internal sealed class DecoderRun : IDisposable
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
 
-        var video = VideoEncodingProperties.CreateH264();
+        var video = Describe(hello.Video);
         video.Width = (uint)hello.Width;
         video.Height = (uint)hello.Height;
         video.FrameRate.Numerator = (uint)hello.Fps;
@@ -69,6 +69,20 @@ internal sealed class DecoderRun : IDisposable
             }
         };
         Player.Source = _source;
+    }
+
+    // H.265 goes in as an elementary stream (MFVideoFormat_HEVC_ES): the decoder parses the Annex B bytes
+    // and takes VPS, SPS and PPS from them, so nothing has to be described before the first frame.
+    private static VideoEncodingProperties Describe(VideoCodec codec)
+    {
+        if (codec != VideoCodec.H265)
+        {
+            return VideoEncodingProperties.CreateH264();
+        }
+
+        var video = VideoEncodingProperties.CreateHevc();
+        video.Subtype = MediaEncodingSubtypes.HevcEs;
+        return video;
     }
 
     // MFAudioFormat_Opus. The system decoder (Windows 11 24H2) needs no codec data beside rate and channels.

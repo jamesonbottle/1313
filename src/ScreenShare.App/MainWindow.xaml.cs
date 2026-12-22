@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using ScreenShare.App.Input;
@@ -71,7 +72,7 @@ public sealed partial class MainWindow : Window
         };
         _playback = playback;
         playback.Start();
-        _stats.Start(session.Frames, session.Audio, hello.Audio, playback);
+        _stats.Start(session.Frames, session.Audio, hello.Audio, hello.Video, playback);
         _videoWindow.Show(video);
         Info.Visibility = Visibility.Collapsed;
     }
@@ -140,8 +141,27 @@ public sealed partial class MainWindow : Window
         _playingSession = null;
     }
 
+    // Stays on the waiting screen until closed or the next phone.
+    private void ShowNoDecoder(string phoneName)
+    {
+        var message = $"{phoneName} wants to send H.265 video, but Windows has no decoder for it. " +
+            "Install HEVC Video Extensions from the Microsoft Store, or choose H.264 on the phone.";
+        NoDecoder.Message = message;
+        AutomationProperties.SetName(NoDecoder, message);
+        NoDecoder.IsOpen = true;
+    }
+
     private async Task AskAsync(ReceiverSession session, ConsentRequest request)
     {
+        // A phone this PC cannot show is turned away before the user is asked.
+        NoDecoder.IsOpen = false;
+        if (session.Hello is { Video: VideoCodec.H265 } && !await HevcDecoder.IsPresentAsync())
+        {
+            request.Deny();
+            ShowNoDecoder(request.PhoneName);
+            return;
+        }
+
         // WinUI allows one open ContentDialog; let the previous one finish closing.
         await _dialogClosed;
         if (request.Decision.IsCompleted)

@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15 done; M13 (keyboard) planned only
-- Untested - M9 (60 fps and custom sizes), M10, M11 and M15 (Opus) on devices; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M9 to M11 and M15 on devices
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15, M16 done; M13 (keyboard) planned only
+- Untested - M9 (60 fps and custom sizes), M10, M11 and M16 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 to M11 and M16 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -22,7 +22,8 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M12 Audio - AAC-LC ADTS in Audio frames (0x10), Hello `audio`, second stream on the MediaStreamSource, DecoderGate with a shared PlaybackTimeline when there is audio (video alone keeps PC-clock stamps); CI green with a tone sent beside the video (run 51052968475); video waits for audio; checked on devices (user check 2026-12-22); phone side is 1414 M12
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
-- [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
+- [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so CI does not prove decoding; checked on devices (user check 2026-12-22); phone side is 1414 M15
+- [x] M16 H.265 (HEVC) video - Hello `videoCodec`; MediaStreamSource with the HEVC_ES subtype; phone rejected with a message when there is no decoder; codec in the stats panel; HEVC playback not checked on devices; phone side is 1414 M16
 
 ## Rules
 
@@ -48,7 +49,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Pipeline
 
-phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → FrameQueue → MediaStreamSource (Media Foundation decode) → MediaPlayerElement; audio: AudioRecord → AAC → the same socket → AudioQueue → the same MediaStreamSource
+phone MediaProjection → MediaCodec H.264 or H.265 → TLS TCP → ReceiverSession → FrameQueue → MediaStreamSource (Media Foundation decode) → MediaPlayerElement; audio: AudioRecord → AAC → the same socket → AudioQueue → the same MediaStreamSource
 
 Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → PointerMapper → InputMessage → ReceiverSession → SslStream → phone
 
@@ -89,6 +90,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
+- HEVC input - MediaStreamSource, CreateHevc with the HevcEs subtype (decoder parses the Annex B stream) - HEVC subtype with in-band parameter sets, or with MF_MT_MPEG_SEQUENCE_HEADER (both in reverted M16 builds)
+- HEVC decoder - system one, presence from CodecQuery - a bundled decoder
+- No HEVC decoder - Reject before the consent dialog, InfoBar on the waiting screen - a reason in the Reject frame (protocol change)
 - Certificate key - ECDSA P-256, CN fixed, valid 1 year, new per run - RSA (slower, bigger handshake)
 - Publish with XAML - EnableMsixTooling (puts ScreenShare.App.pri in the output) - copying the .pri by hand in CI
 - Interop - CsWin32 with allowMarshaling false (function pointers) - marshaled delegates
@@ -114,6 +118,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, expects the app to return to waiting
 - tests/smoke/tone.aac - 2 s of 48 kHz stereo AAC-LC ADTS (ffmpeg sine); `smoke.ps1 -Audio` sends it with the video
 - tests/smoke/tone.opuspackets - 2 s of 48 kHz stereo Opus, 20 ms packets, each behind a u16 length; `smoke.ps1 -Audio -Opus`
+- tests/smoke/clip.hevc - 3 s of 288x640 H.265 Annex B with access unit delimiters; `smoke.ps1 -Hevc`
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
@@ -122,6 +127,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/FrameType.cs - enum of frame types from PROTOCOL.md
 - Protocol/Frame.cs - one decoded frame: type and payload
 - Protocol/FrameCodec.cs - reads and writes frames on a Stream (BinaryPrimitives, ReadExactlyAsync); enforces 8 MiB cap; read returns null on a clean close, EndOfStreamException inside a frame, InvalidDataException on unknown type or oversize
+- Protocol/VideoCodec.cs - H.264 or H.265: wire name, label, keyframe NAL types
 - Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; Parse validates every PROTOCOL.md limit (proto, name, size, fps, nonce) and throws InvalidDataException; optional `input` flag, default false
 - Protocol/AudioFormat.cs - the Hello `audio` object: sample rate, channels, bitrate, codec and their limits
 - Protocol/AudioSample.cs - Audio frame payload split into ptsUs and ADTS frame or Opus packet; rejects short, unframed AAC and negative pts
@@ -163,8 +169,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Views/VideoWindow.cs - window size: full screen, and while playing only the sizes WindowSizing allows; restores the old size afterwards
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
+- Playback/HevcDecoder.cs - whether Windows has an HEVC decoder (CodecQuery)
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
-- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264 plus AAC or Opus when announced, IsLive, BufferTime 0) pulling from FrameQueue and AudioQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
+- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264 or H.265, plus AAC or Opus when announced, IsLive, BufferTime 0) pulling from FrameQueue and AudioQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
 
 ### tests/ScreenShare.Core.Tests
 
@@ -173,6 +180,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - PairingCodeTests.cs - PROTOCOL.md test vector, other cert, leading zeros, wrong lengths
 - HelloMessageTests.cs - spec shape, round trip, limits, every invalid field, broken JSON
 - FrameQueueTests.cs - drop-until-IDR behavior, depth
+- VideoCodecTests.cs - HEVC keyframe types, queue start, Hello `videoCodec`
 - StatsReportTests.cs - rates, totals, unreported values
 - DecoderGateTests.cs - IDR gate, timestamps
 - PlaybackTimelineTests.cs - jitter, early arrival, stall, equal stamps for audio and video
@@ -192,6 +200,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 
 ## Gotchas
 
+- H.265 - "HEVC Video Extensions" from the Microsoft Store supplies the decoder on many PCs; CI runners have none, so CI does not test HEVC playback; an old PC build ignores `videoCodec`, so update both apps together
 - Audio - a session that announces audio and then sends none may stall video (the player waits for both streams); not checked
 - Old PC build - closes the session on the first Audio frame; update both apps together
 - Sample timestamps - a live MediaStreamSource drops samples behind its clock; the phone's ptsUs drifts from the PC clock, so DecoderGate stamps with the PC clock; symptom of the old way: 30 fps in and played, but the picture refreshed only at each IDR and was blocky between

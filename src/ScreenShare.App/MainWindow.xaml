@@ -30,6 +30,13 @@
                 Opacity="0.6"
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
         </StackPanel>
+        <!-- Why a phone was turned away. -->
+        <InfoBar
+            x:Name="NoDecoder"
+            Margin="8"
+            VerticalAlignment="Bottom"
+            Severity="Warning"
+            Title="H.265 is not available on this PC" />
         <!-- The text over the video takes no mouse input: clicks and the wheel go through to the player. -->
         <!-- Always visible during an unencrypted session, also over the video. -->
         <TextBlock
