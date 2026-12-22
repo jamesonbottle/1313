@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M10 done
-- Untested - M10 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M10 on devices, then M9 custom bitrate and resolution, 30 or 60 fps
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9 and M10 done
+- Untested - M9 (60 fps and custom sizes) and M10 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 and M10 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -16,9 +16,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; checked on devices (phone side: 1414 M6)
 - [x] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; checked on devices; superseded by M10
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
-- [ ] M9 Custom bitrate and resolution, 30 or 60 fps - not started; plan: the user enters a custom bitrate and resolution instead of the size-derived 2-12 Mbit/s and size, and picks 30 or 60 fps (no other rates); the stats panel confirms the result; phone side is 1414 M9
-  - Decide first - which side owns the controls (phone, PC or both), whether they change mid-stream or only before a session, whether they persist
-  - Platform check first (PC) - MediaStreamSource at 60 fps and large sizes; FrameQueue holds 16 frames (about 0.27 s at 60 fps); Hello already carries size and fps, so before-session phone controls need no protocol change; PC-side or live control does (edit both repos together)
+- [x] M9 Custom bitrate and resolution, 30 or 60 fps - phone only (1414 M9), fixed for a session; no PC code change (Hello carries size and fps, stats panel shows them); not checked on devices
 - [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
 
 ## Rules
