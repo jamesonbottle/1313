@@ -18,7 +18,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
 - [x] M9 Custom bitrate and resolution, 30 or 60 fps - phone only (1414 M9), fixed for a session; no PC code change (Hello carries size and fps, stats panel shows them); not checked on devices
 - [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
-- [x] M11 Window takes the video's shape - no bars while restored (AspectLock, AspectLimit); side edges cannot widen past the video, maximize off while playing, rotation not accommodated; not checked on devices; PC only
+- [x] M11 Window takes the video's shape - no bars while restored (AspectLock, AspectLimit); side edges cannot widen past the video, never smaller than the video's resolution unless the screen is, maximize off while playing, rotation not accommodated; not checked on devices; PC only
 - [ ] M12 Audio (plan only) - phone audio as AAC-LC, bitrate a custom field on the phone, 64-320 kbps, saved with the M9 settings; audio in sync with video
   - Protocol - audio frame types from the reserved 10-1F, each with ptsUs; codec config and bitrate announced; PROTOCOL.md in both repos
   - Sync - one clock and one zero for audio and video ptsUs on the phone; DecoderGate now replaces video ptsUs with the PC clock, which must change to a shared mapping for both streams, or they drift
@@ -149,7 +149,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
 - Views/StatsPanel.cs - once a second while playing: reads the counters and shows StatsReport in the bottom-right text
 - Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
-- Views/AspectLock.cs - while playing, the window has the video's shape; restores the old width afterwards
+- Views/AspectLock.cs - while playing, the window has the video's shape and at least its size; restores the old size afterwards
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
@@ -172,7 +172,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
-- AspectLimitTests.cs - side edges, height drives width, fixed corner, minimum width
+- AspectLimitTests.cs - side edges, height drives width, fixed corner, minimum size
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
 - PlainTransportTests.cs - plaintext loopback: Hello → consent (null code) → Accept → Video; SendInput refused; TLS on the same listener; unknown first byte closed
 
@@ -191,6 +191,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Pointer capture - call CapturePointer on press so Up still arrives outside the player; send Up on PointerCaptureLost
 - Chorded buttons - with one button held, another press or release arrives as PointerMoved; read button state, not event names
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
+- Video larger than the screen - the minimum is then the largest size that fits, so the window cannot shrink at all; a lower resolution on the phone (M9) leaves room
 - Full screen - the screen's shape differs from the video's, so bars stay there
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation or a custom size; the phone removes the bars from control coordinates (1414 FrameMapping), PC maps over the whole frame

@@ -10,7 +10,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace ScreenShare.App.Views;
 
-// While locked, the window has the video's shape: WM_SIZING holds it during a border drag, sizes set
+// While locked, the window has the video's shape and at least its size (as far as the screen allows): WM_SIZING holds it during a border drag, sizes set
 // another way (start, snap, other programs) are corrected afterwards, and maximize is off.
 // Full screen is left alone. UI thread only; lives as long as the window.
 internal sealed unsafe class AspectLock
@@ -26,7 +26,7 @@ internal sealed unsafe class AspectLock
     private GCHandle _self;
     private int _videoWidth;
     private int _videoHeight;
-    private int _widthBefore;
+    private SizeInt32 _sizeBefore;
     private bool _dragging;
 
     public AspectLock(Window window)
@@ -48,11 +48,11 @@ internal sealed unsafe class AspectLock
     {
         _videoWidth = videoWidth;
         _videoHeight = videoHeight;
-        _widthBefore = _window.Size.Width;
+        _sizeBefore = _window.Size;
         Fit();
     }
 
-    // The window gets its old width back: the waiting screen and the consent dialog need the room.
+    // The window gets its old size back: the waiting screen and the consent dialog need the room.
     public void Unlock()
     {
         if (_videoWidth == 0)
@@ -66,12 +66,13 @@ internal sealed unsafe class AspectLock
             presenter.IsMaximizable = true;
             if (presenter.State == OverlappedPresenterState.Restored)
             {
-                _window.Resize(new SizeInt32(_widthBefore, _window.Size.Height));
+                _window.Resize(_sizeBefore);
             }
         }
     }
 
-    // Keeps the height and sets the width to match; a video too wide for the screen lowers the height.
+    // Keeps the height, raised to the minimum if below it, and sets the width to match; a video too
+    // wide for the screen lowers the height. A window that grows is moved back onto the screen.
     private void Fit()
     {
         if (_dragging || _videoWidth == 0 || _window.Presenter is not OverlappedPresenter presenter)
@@ -94,25 +95,42 @@ internal sealed unsafe class AspectLock
         }
 
         var frameWidth = size.Width - client.Width;
-        var height = client.Height;
+        var frameHeight = size.Height - client.Height;
+        var area = WorkArea();
+        var height = Math.Max(client.Height, MinClientHeight(frameWidth, frameHeight));
         var width = AspectLimit.Width(height, _videoWidth, _videoHeight);
-        var maxWidth = DisplayArea.GetFromWindowId(_window.Id, DisplayAreaFallback.Nearest).WorkArea.Width - frameWidth;
-        if (width > maxWidth)
+        if (width > area.Width - frameWidth)
         {
-            width = maxWidth;
+            width = area.Width - frameWidth;
             height = AspectLimit.Height(width, _videoWidth, _videoHeight);
         }
 
-        width = Math.Max(width, MinClientWidth(frameWidth));
-        if (width != client.Width || height != client.Height)
+        if (width == client.Width && height == client.Height)
         {
-            _window.Resize(new SizeInt32(width + frameWidth, height + size.Height - client.Height));
+            return;
         }
+
+        var position = _window.Position;
+        var outerWidth = width + frameWidth;
+        var outerHeight = height + frameHeight;
+        _window.MoveAndResize(new RectInt32(
+            Math.Max(area.X, Math.Min(position.X, area.X + area.Width - outerWidth)),
+            Math.Max(area.Y, Math.Min(position.Y, area.Y + area.Height - outerHeight)),
+            outerWidth,
+            outerHeight));
     }
 
-    private int MinClientWidth(int frameWidth) =>
-        PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXMINTRACK, PInvoke.GetDpiForWindow(_handle))
-            - frameWidth;
+    private RectInt32 WorkArea() =>
+        DisplayArea.GetFromWindowId(_window.Id, DisplayAreaFallback.Nearest).WorkArea;
+
+    private int MinClientHeight(int frameWidth, int frameHeight)
+    {
+        var area = WorkArea();
+        var windowsMinWidth = PInvoke.GetSystemMetricsForDpi(
+            SYSTEM_METRICS_INDEX.SM_CXMINTRACK, PInvoke.GetDpiForWindow(_handle)) - frameWidth;
+        return AspectLimit.MinHeight(
+            _videoWidth, _videoHeight, area.Width - frameWidth, area.Height - frameHeight, windowsMinWidth);
+    }
 
     private void Limit(SizingEdge edge, RECT* rect)
     {
@@ -132,7 +150,7 @@ internal sealed unsafe class AspectLock
             size.Height - client.Height,
             _videoWidth,
             _videoHeight,
-            MinClientWidth(size.Width - client.Width));
+            MinClientHeight(size.Width - client.Width, size.Height - client.Height));
         (rect->left, rect->top, rect->right, rect->bottom) =
             (limited.Left, limited.Top, limited.Right, limited.Bottom);
     }

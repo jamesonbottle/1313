@@ -99,6 +99,13 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     Write-Host "Client after resize: $($rect.Right)x$($rect.Bottom)"
     if ([Math]::Abs($rect.Right - $rect.Bottom * 288 / 640) -gt 1) { throw 'Window does not have the shape of the video' }
 
+    # Nor can it be made smaller than the video.
+    if (-not [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 200, 300, 0x0004)) { throw 'Resize failed' }
+    Start-Sleep -Seconds 2
+    [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
+    Write-Host "Client after shrink: $($rect.Right)x$($rect.Bottom)"
+    if ($rect.Right -lt 288 -or $rect.Bottom -lt 640) { throw 'Window is smaller than the video' }
+
     Send-Frame 6 ([byte[]]@())
     $tcp.Close()
     Wait-Element '^Waiting for a phone$' | Out-Null
