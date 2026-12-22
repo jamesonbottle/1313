@@ -16,30 +16,41 @@
             DoubleTapped="OnVideoDoubleTapped"
             Stretch="Uniform"
             Visibility="Collapsed" />
-        <StackPanel x:Name="Info" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Padding="24">
+        <!-- The waiting screen; hidden as a whole while video plays. -->
+        <Grid x:Name="Info">
             <TextBlock
-                HorizontalAlignment="Center"
-                Style="{StaticResource TitleTextBlockStyle}"
-                Text="{x:Bind ViewModel.PcName}" />
-            <TextBlock
-                HorizontalAlignment="Center"
-                TextWrapping="Wrap"
-                Text="{x:Bind ViewModel.Status, Mode=OneWay}" />
-            <TextBlock
-                HorizontalAlignment="Center"
-                Opacity="0.6"
-                Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
-        </StackPanel>
+                Margin="8"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Opacity="0.5"
+                Text="{x:Bind ViewModel.HevcDecoder, Mode=OneWay}" />
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Padding="24">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource TitleTextBlockStyle}"
+                    Text="{x:Bind ViewModel.PcName}" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    TextWrapping="Wrap"
+                    Text="{x:Bind ViewModel.Status, Mode=OneWay}" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Opacity="0.6"
+                    Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+            </StackPanel>
+            <!-- Why a phone was turned away; stays until closed or the next phone. -->
+            <InfoBar x:Name="NoDecoder" Margin="8" VerticalAlignment="Bottom" Severity="Warning" />
+        </Grid>
         <!-- The text over the video takes no mouse input: clicks and the wheel go through to the player. -->
-        <StackPanel IsHitTestVisible="False" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
-            <!-- Only on the waiting screen, never over the video. -->
-            <TextBlock x:Name="Decoder" Opacity="0.5" Text="{x:Bind ViewModel.Hevc, Mode=OneWay}" />
-            <!-- Always visible during an unencrypted session, also over the video. -->
-            <TextBlock
-                Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                Text="Unencrypted"
-                Visibility="{x:Bind ViewModel.UnencryptedVisibility, Mode=OneWay}" />
-        </StackPanel>
+        <!-- Always visible during an unencrypted session, also over the video. -->
+        <TextBlock
+            IsHitTestVisible="False"
+            Margin="8"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+            Text="Unencrypted"
+            Visibility="{x:Bind ViewModel.UnencryptedVisibility, Mode=OneWay}" />
         <!-- Stays visible over the video; also what the CI smoke test reads. -->
         <TextBlock
             x:Name="Badge"

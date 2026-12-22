@@ -43,7 +43,7 @@ internal sealed class StatsPanel
             format?.Bitrate,
             audio.Received,
             format?.Codec == AudioCodec.Opus ? "Opus" : "AAC",
-            video == VideoCodec.H265 ? "H.265" : "H.264");
+            video.Label);
         _last = _read();
         _text.Text = "";
         _text.Visibility = Visibility.Visible;

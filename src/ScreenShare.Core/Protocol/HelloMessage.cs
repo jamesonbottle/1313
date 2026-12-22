@@ -3,9 +3,11 @@ using System.Text.Json;
 
 namespace ScreenShare.Core.Protocol;
 
-public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null,
-    VideoCodec Video = VideoCodec.H264)
+public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null)
 {
+    // Absent on the wire = H.264, which is then not written either.
+    public VideoCodec Video { get; init; } = VideoCodec.H264;
+
     public const int ProtoVersion = 1;
     public const int NonceSize = 16;
     public const int MaxNameLength = 64;
@@ -59,7 +61,10 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 };
             }
 
-            return new HelloMessage(name, width, height, fps, input, ReadNonce(root), ReadAudio(root), ReadVideoCodec(root));
+            return new HelloMessage(name, width, height, fps, input, ReadNonce(root), ReadAudio(root))
+            {
+                Video = ReadVideoCodec(root),
+            };
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
@@ -80,9 +85,9 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             writer.WriteNumber("fps", Fps);
             writer.WriteBoolean("input", Input);
             writer.WriteString("nonce", Convert.ToHexStringLower(Nonce));
-            if (Video == VideoCodec.H265)
+            if (Video != VideoCodec.H264)
             {
-                writer.WriteString("videoCodec", "h265");
+                writer.WriteString("videoCodec", Video.WireName);
             }
 
             if (Audio is { } audio)
@@ -125,21 +130,11 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
         return element.GetString()!;
     }
 
-    // Absent = H.264.
-    private static VideoCodec ReadVideoCodec(JsonElement root)
-    {
-        if (!root.TryGetProperty("videoCodec", out _))
-        {
-            return VideoCodec.H264;
-        }
-
-        return ReadString(root, "videoCodec") switch
-        {
-            "h264" => VideoCodec.H264,
-            "h265" => VideoCodec.H265,
-            _ => throw Invalid("Hello video codec is not supported."),
-        };
-    }
+    private static VideoCodec ReadVideoCodec(JsonElement root) =>
+        !root.TryGetProperty("videoCodec", out _)
+            ? VideoCodec.H264
+            : VideoCodec.FromWireName(ReadString(root, "videoCodec"))
+                ?? throw Invalid("Hello video codec is not supported.");
 
     // Absent = no audio.
     private static AudioFormat? ReadAudio(JsonElement root)

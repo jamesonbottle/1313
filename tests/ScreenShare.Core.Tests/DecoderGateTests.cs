@@ -6,8 +6,8 @@ namespace ScreenShare.Core.Tests;
 
 public class DecoderGateTests
 {
-    private static readonly VideoSample Idr = new(0, new byte[] { 0, 0, 1, 0x65, 1 });
-    private static readonly VideoSample Delta = new(0, new byte[] { 0, 0, 1, 0x41, 1 });
+    private static readonly VideoSample Idr = new(0, new byte[] { 0, 0, 1, 0x65, 1 }, Keyframe: true);
+    private static readonly VideoSample Delta = new(0, new byte[] { 0, 0, 1, 0x41, 1 }, Keyframe: false);
 
     private static TimeSpan Ms(int value) => TimeSpan.FromMilliseconds(value);
 
@@ -16,12 +16,10 @@ public class DecoderGateTests
     {
         var gate = new DecoderGate();
 
-        Assert.False(gate.TryAdmit(Delta, Ms(10), out _, out _));
-        Assert.True(gate.TryAdmit(Idr, Ms(20), out var first, out var keyframe));
-        Assert.True(keyframe);
+        Assert.False(gate.TryAdmit(Delta, Ms(10), out _));
+        Assert.True(gate.TryAdmit(Idr, Ms(20), out var first));
         Assert.Equal(TimeSpan.Zero, first);
-        Assert.True(gate.TryAdmit(Delta, Ms(53), out var second, out keyframe));
-        Assert.False(keyframe);
+        Assert.True(gate.TryAdmit(Delta, Ms(53), out var second));
         Assert.Equal(Ms(33), second);
     }
 
@@ -29,9 +27,9 @@ public class DecoderGateTests
     public void Timestamps_StayStrictlyIncreasing_WhenTheClockStandsStill()
     {
         var gate = new DecoderGate();
-        gate.TryAdmit(Idr, Ms(5), out var first, out _);
-        gate.TryAdmit(Delta, Ms(5), out var second, out _);
-        gate.TryAdmit(Delta, Ms(5), out var third, out _);
+        gate.TryAdmit(Idr, Ms(5), out var first);
+        gate.TryAdmit(Delta, Ms(5), out var second);
+        gate.TryAdmit(Delta, Ms(5), out var third);
 
         Assert.True(second > first);
         Assert.True(third > second);

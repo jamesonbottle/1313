@@ -2,12 +2,13 @@ using System.Buffers.Binary;
 
 namespace ScreenShare.Core.Protocol;
 
-public readonly record struct VideoSample(long PtsUs, ReadOnlyMemory<byte> AccessUnit)
+// Keyframe: a decoder can start here. Found once, on arrival, so nothing downstream depends on the codec.
+public readonly record struct VideoSample(long PtsUs, ReadOnlyMemory<byte> AccessUnit, bool Keyframe)
 {
     public const int PtsSize = 8;
 
-    // Video frame payload: ptsUs i64 big-endian, then one H.264 access unit (Annex B).
-    public static VideoSample Parse(byte[] payload)
+    // Video frame payload: ptsUs i64 big-endian, then one access unit (Annex B).
+    public static VideoSample Parse(byte[] payload, VideoCodec codec)
     {
         if (payload.Length <= PtsSize)
         {
@@ -20,6 +21,7 @@ public readonly record struct VideoSample(long PtsUs, ReadOnlyMemory<byte> Acces
             throw new InvalidDataException("Video timestamp is negative.");
         }
 
-        return new VideoSample(ptsUs, payload.AsMemory(PtsSize));
+        var accessUnit = payload.AsMemory(PtsSize);
+        return new VideoSample(ptsUs, accessUnit, codec.IsKeyframe(accessUnit.Span));
     }
 }
