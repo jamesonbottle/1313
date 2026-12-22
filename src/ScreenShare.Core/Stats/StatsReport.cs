@@ -31,7 +31,7 @@ public static class StatsReport
 
         return now.AudioBitrate is { } bitrate
             ? string.Create(CultureInfo.InvariantCulture,
-                $"{text}\nAAC {bitrate / 1000} kbit/s · audio in {Rate(before.AudioReceived, now.AudioReceived):0} frames/s")
+                $"{text}\n{now.AudioName} {bitrate / 1000} kbit/s · audio in {Rate(before.AudioReceived, now.AudioReceived):0} frames/s")
             : text;
     }
 }

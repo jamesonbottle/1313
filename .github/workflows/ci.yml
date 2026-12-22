@@ -40,6 +40,11 @@ jobs:
         timeout-minutes: 5
         run: ./tests/smoke/smoke.ps1 -Audio
 
+      - name: Smoke test app with Opus audio
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/smoke/smoke.ps1 -Audio -Opus
+
       - uses: actions/upload-artifact@v7
         with:
           name: screenshare-receiver-win-x64

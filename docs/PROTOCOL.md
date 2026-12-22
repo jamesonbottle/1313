@@ -21,7 +21,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 | 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
 | 08 | Scroll | PC → phone | `x u16 BE` + `y u16 BE` + `dy i16 BE` |
 | 09 | Nav | PC → phone | `action u8` |
-| 10 | Audio | phone → PC | `ptsUs i64 BE` + one AAC frame with ADTS header |
+| 10 | Audio | phone → PC | `ptsUs i64 BE` + one AAC frame with ADTS header, or one Opus packet |
 | 0A-0F, 11-1F | reserved | - | - |
 
 ## Hello JSON
@@ -31,7 +31,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - width, height, fps - fixed for the whole session
 - Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
 - input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
-- audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2
+- audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2; codec `"aac"` or `"opus"`, absent = `"aac"`, opus only at 48000; anything else = protocol error
 - nonce - 16 random bytes from the phone, hex encoded
 
 ## Encryption
@@ -71,8 +71,9 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 ## Audio format
 
-- Codec - AAC-LC, one ADTS frame (1024 samples) per Audio frame; the ADTS header is the codec config, no separate config frame
-- Payload - 8-byte ptsUs, then the ADTS frame (more than 7 bytes); shorter or without the ADTS syncword = protocol error
+- AAC - AAC-LC, one ADTS frame (1024 samples) per Audio frame; the ADTS header is the codec config, no separate config frame
+- Opus - one bare packet of 20 ms (960 samples) per Audio frame; no container, no OpusHead
+- Payload - 8-byte ptsUs, then the ADTS frame (more than 7 bytes) or the Opus packet (at least 1 byte); shorter, or AAC without the ADTS syncword = protocol error
 - Timestamps - ptsUs = capture time, on the same clock and zero as video; monotonic
 - Order - the phone writes waiting audio before waiting video; under load it drops the oldest audio
 

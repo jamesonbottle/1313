@@ -50,10 +50,8 @@ internal sealed class DecoderRun : IDisposable
         };
         if (hello.Audio is { } sound)
         {
-            var aac = AudioEncodingProperties.CreateAacAdts(
-                (uint)sound.SampleRate, (uint)sound.Channels, (uint)sound.Bitrate);
-            stream.AddStreamDescriptor(new AudioStreamDescriptor(aac));
-            _audioDuration = TimeSpan.FromSeconds((double)AudioFormat.SamplesPerFrame / sound.SampleRate);
+            stream.AddStreamDescriptor(new AudioStreamDescriptor(Describe(sound)));
+            _audioDuration = TimeSpan.FromSeconds((double)sound.SamplesPerFrame / sound.SampleRate);
         }
 
         stream.Starting += (_, args) => args.Request.SetActualStartPosition(TimeSpan.Zero);
@@ -72,6 +70,20 @@ internal sealed class DecoderRun : IDisposable
         };
         Player.Source = _source;
     }
+
+    // MFAudioFormat_Opus. The system decoder (Windows 11 24H2) needs no codec data beside rate and channels.
+    private const string OpusSubtype = "{0000704F-0000-0010-8000-00AA00389B71}";
+
+    private static AudioEncodingProperties Describe(AudioFormat sound) => sound.Codec == AudioCodec.Opus
+        ? new AudioEncodingProperties
+        {
+            Subtype = OpusSubtype,
+            SampleRate = (uint)sound.SampleRate,
+            ChannelCount = (uint)sound.Channels,
+            Bitrate = (uint)sound.Bitrate,
+        }
+        : AudioEncodingProperties.CreateAacAdts(
+            (uint)sound.SampleRate, (uint)sound.Channels, (uint)sound.Bitrate);
 
     public MediaPlayer Player { get; }
 

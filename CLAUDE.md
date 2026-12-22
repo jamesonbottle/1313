@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12 done; M13 (keyboard) and M15 (Opus) planned only
-- Untested - M9 (60 fps and custom sizes), M10 and M11 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M9 to M11 on devices
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15 done; M13 (keyboard) planned only
+- Untested - M9 (60 fps and custom sizes), M10, M11 and M15 (Opus) on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 to M11 and M15 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -22,9 +22,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M12 Audio - AAC-LC ADTS in Audio frames (0x10), Hello `audio`, second stream on the MediaStreamSource, DecoderGate with a shared PlaybackTimeline when there is audio (video alone keeps PC-clock stamps); CI green with a tone sent beside the video (run 51052968475); video waits for audio; checked on devices (user check 2026-12-22); phone side is 1414 M12
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
-- [ ] M15 Opus audio (plan only) - second audio codec beside AAC, chosen in a dropdown on the phone; lower delay expected, header saving about 2 kbit/s
-  - First - check that MediaStreamSource plays raw Opus packets; stop if it does not
-  - PC - Hello `audio` names the codec (absent = AAC); Audio frames carry one Opus packet; PROTOCOL.md in both repos; phone side is 1414 M15
+- [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
 
 ## Rules
 
@@ -83,6 +81,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
 - Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use)
 - Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
+- Opus - system Media Foundation decoder (Windows 11 24H2), AudioEncodingProperties with the MFAudioFormat_Opus subtype - a bundled libopus
 - AAC framing - ADTS with AudioEncodingProperties.CreateAacAdts (header carries the config) - raw AAC with a separate codec config frame
 - A/V sync - one PlaybackTimeline maps both ptsUs to the PC clock, follows the least delayed sample, 80 ms margin - arrival-time stamps per stream (drift apart); phone ptsUs as is (drifts from the PC clock)
 - Video waits for audio - DecoderRun holds a frame until audio of its ptsUs has arrived (gives up after 500 ms of silence); FrameQueue 64 with audio - timestamps alone (audio arrives later than video and played behind it)
@@ -111,9 +110,10 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ScreenShare.slnx - solution for IDEs; CI builds projects directly
 - docs/PROTOCOL.md - wire spec shared with 1414
 - .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed); on `debug` a pre-release `debug-N`
-- .gitattributes - .h264 and .aac as binary
+- .gitattributes - .h264, .aac and .opuspackets as binary
 - tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, expects the app to return to waiting
 - tests/smoke/tone.aac - 2 s of 48 kHz stereo AAC-LC ADTS (ffmpeg sine); `smoke.ps1 -Audio` sends it with the video
+- tests/smoke/tone.opuspackets - 2 s of 48 kHz stereo Opus, 20 ms packets, each behind a u16 length; `smoke.ps1 -Audio -Opus`
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
@@ -123,8 +123,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/Frame.cs - one decoded frame: type and payload
 - Protocol/FrameCodec.cs - reads and writes frames on a Stream (BinaryPrimitives, ReadExactlyAsync); enforces 8 MiB cap; read returns null on a clean close, EndOfStreamException inside a frame, InvalidDataException on unknown type or oversize
 - Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; Parse validates every PROTOCOL.md limit (proto, name, size, fps, nonce) and throws InvalidDataException; optional `input` flag, default false
-- Protocol/AudioFormat.cs - the Hello `audio` object: sample rate, channels, bitrate and their limits
-- Protocol/AudioSample.cs - Audio frame payload split into ptsUs and ADTS frame; rejects short, unframed and negative pts
+- Protocol/AudioFormat.cs - the Hello `audio` object: sample rate, channels, bitrate, codec and their limits
+- Protocol/AudioSample.cs - Audio frame payload split into ptsUs and ADTS frame or Opus packet; rejects short, unframed AAC and negative pts
 - Protocol/VideoSample.cs - Video frame payload split into ptsUs and access unit; rejects short payloads and negative pts
 - Protocol/InputMessage.cs - Pointer, Scroll, Nav records; encode to frame payload (u16 and i16 big-endian)
 - Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; outside it null, or the edge with clamp; wheel notch → Scroll dy
@@ -164,7 +164,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
-- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264 plus AAC when announced, IsLive, BufferTime 0) pulling from FrameQueue and AudioQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
+- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264 plus AAC or Opus when announced, IsLive, BufferTime 0) pulling from FrameQueue and AudioQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
 
 ### tests/ScreenShare.Core.Tests
 

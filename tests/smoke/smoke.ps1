@@ -1,5 +1,5 @@
 # Boots the published app, plays the part of a phone, and checks that video starts to play.
-param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio)
+param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
@@ -59,6 +59,15 @@ function Get-AudioFrames {
     }
 }
 
+# Packets of the Opus tone, each behind its length (u16 big-endian).
+function Get-OpusPackets {
+    $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/tone.opuspackets")
+    for ($i = 0; $i + 2 -le $bytes.Length; $i += 2 + $length) {
+        $length = ([int]$bytes[$i] -shl 8) -bor $bytes[$i + 1]
+        , [byte[]]$bytes[($i + 2)..($i + 1 + $length)]
+    }
+}
+
 function Get-Pts([double]$Microseconds) {
     $pts = [BitConverter]::GetBytes([long]$Microseconds)
     [Array]::Reverse($pts)
@@ -88,6 +97,14 @@ try {
     if ($Audio) {
         $hello = $hello.TrimEnd('}') + ',"audio":{"sampleRate":48000,"channels":2,"bitrate":128000}}'
         $tones = @(Get-AudioFrames)
+        $samples = 1024
+        $codecName = 'AAC'
+        if ($Opus) {
+            $hello = $hello.Replace('"bitrate":128000', '"bitrate":128000,"codec":"opus"')
+            $tones = @(Get-OpusPackets)
+            $samples = 960
+            $codecName = 'Opus'
+        }
     }
     Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello))
 
@@ -110,8 +127,8 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     $script:heard = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $feed = {
-        while ($Audio -and $script:heard -lt $clock.Elapsed.TotalSeconds * 48000 / 1024) {
-            Send-Frame 16 ((Get-Pts ($script:heard * 1024 * 1000000 / 48000)) + $tones[$script:heard % $tones.Count])
+        while ($Audio -and $script:heard -lt $clock.Elapsed.TotalSeconds * 48000 / $samples) {
+            Send-Frame 16 ((Get-Pts ($script:heard * $samples * 1000000 / 48000)) + $tones[$script:heard % $tones.Count])
             $script:heard++
         }
         while ($script:sent -lt $clock.Elapsed.TotalSeconds * 30) {
@@ -132,7 +149,7 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     if ($Audio) {
         $later = (Get-Date).AddSeconds(5)
         while ((Get-Date) -lt $later) { & $feed; Start-Sleep -Milliseconds 100 }
-        $stats = Wait-Element '(?s)to decoder [1-9].*AAC 128 kbit/s' 15 -While $feed
+        $stats = Wait-Element "(?s)to decoder [1-9].*$codecName 128 kbit/s" 15 -While $feed
         Write-Host "Stats panel with audio:`n$($stats.Current.Name)"
     }
 

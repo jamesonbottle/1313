@@ -20,4 +20,5 @@ public sealed record StatsSample(
     int Height,
     TimeSpan? Lag,
     int? AudioBitrate = null,
-    long AudioReceived = 0);
+    long AudioReceived = 0,
+    string AudioName = "AAC");

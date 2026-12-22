@@ -85,6 +85,7 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 writer.WriteNumber("sampleRate", audio.SampleRate);
                 writer.WriteNumber("channels", audio.Channels);
                 writer.WriteNumber("bitrate", audio.Bitrate);
+                writer.WriteString("codec", audio.CodecName);
                 writer.WriteEndObject();
             }
 
@@ -141,7 +142,19 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             throw Invalid("Hello audio format is out of range.");
         }
 
-        return new AudioFormat(sampleRate, channels, bitrate);
+        // Absent = AAC.
+        var codec = AudioCodec.Aac;
+        if (audio.TryGetProperty("codec", out _))
+        {
+            codec = ReadString(audio, "codec") switch
+            {
+                "aac" => AudioCodec.Aac,
+                "opus" when sampleRate == 48000 => AudioCodec.Opus,
+                _ => throw Invalid("Hello audio codec is not supported."),
+            };
+        }
+
+        return new AudioFormat(sampleRate, channels, bitrate, codec);
     }
 
     private static byte[] ReadNonce(JsonElement root)

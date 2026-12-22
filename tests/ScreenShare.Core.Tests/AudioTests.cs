@@ -44,6 +44,19 @@ public class AudioTests
     }
 
     [Fact]
+    public void Opus_IsNamedInHello_AndItsPacketsNeedNoHeader()
+    {
+        var parsed = Parse(""","audio":{"sampleRate":48000,"channels":2,"bitrate":128000,"codec":"opus"}""");
+
+        Assert.Equal(AudioCodec.Opus, parsed.Audio!.Codec);
+        Assert.Equal(parsed.Audio, HelloMessage.Parse(parsed.Serialize()).Audio);
+        Assert.Equal(1, AudioSample.Parse([0, 0, 0, 0, 0, 0, 0, 5, 0xFC], AudioCodec.Opus).Data.Length);
+        Assert.Throws<InvalidDataException>(() => AudioSample.Parse(new byte[8], AudioCodec.Opus));
+        Assert.Throws<InvalidDataException>(
+            () => Parse(""","audio":{"sampleRate":48000,"channels":2,"bitrate":128000,"codec":"mp3"}"""));
+    }
+
+    [Fact]
     public void Queue_DropsTheOldestWhenFull()
     {
         var queue = new AudioQueue();

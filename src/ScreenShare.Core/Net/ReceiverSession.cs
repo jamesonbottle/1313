@@ -209,8 +209,8 @@ public sealed class ReceiverSession
                 case FrameType.Video:
                     Frames.Offer(VideoSample.Parse(frame.Value.Payload));
                     break;
-                case FrameType.Audio when Hello?.Audio is not null:
-                    Audio.Offer(AudioSample.Parse(frame.Value.Payload));
+                case FrameType.Audio when Hello?.Audio is { } audio:
+                    Audio.Offer(AudioSample.Parse(frame.Value.Payload, audio.Codec));
                     break;
                 case FrameType.Bye:
                     return;

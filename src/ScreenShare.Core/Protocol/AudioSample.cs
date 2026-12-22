@@ -6,10 +6,11 @@ public readonly record struct AudioSample(long PtsUs, ReadOnlyMemory<byte> Data)
 {
     private const int AdtsHeaderSize = 7;
 
-    // Audio frame payload: ptsUs i64 big-endian, then one AAC frame with its ADTS header.
-    public static AudioSample Parse(byte[] payload)
+    // Audio frame payload: ptsUs i64 big-endian, then one AAC frame with its ADTS header, or one Opus packet.
+    public static AudioSample Parse(byte[] payload, AudioCodec codec = AudioCodec.Aac)
     {
-        if (payload.Length <= VideoSample.PtsSize + AdtsHeaderSize)
+        var header = codec == AudioCodec.Aac ? AdtsHeaderSize : 0;
+        if (payload.Length <= VideoSample.PtsSize + header)
         {
             throw new InvalidDataException("Audio frame is too short.");
         }
@@ -21,7 +22,7 @@ public readonly record struct AudioSample(long PtsUs, ReadOnlyMemory<byte> Data)
         }
 
         var data = payload.AsMemory(VideoSample.PtsSize);
-        if (data.Span[0] != 0xFF || (data.Span[1] & 0xF0) != 0xF0)
+        if (codec == AudioCodec.Aac && (data.Span[0] != 0xFF || (data.Span[1] & 0xF0) != 0xF0))
         {
             throw new InvalidDataException("Audio frame has no ADTS header.");
         }

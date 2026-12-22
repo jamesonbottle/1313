@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using ScreenShare.App.Playback;
 using ScreenShare.Core.Playback;
+using ScreenShare.Core.Protocol;
 using ScreenShare.Core.Stats;
 
 namespace ScreenShare.App.Views;
@@ -22,7 +23,7 @@ internal sealed class StatsPanel
         _timer.Tick += (_, _) => Refresh();
     }
 
-    public void Start(FrameQueue frames, AudioQueue audio, int? audioBitrate, VideoPlayback playback)
+    public void Start(FrameQueue frames, AudioQueue audio, AudioFormat? format, VideoPlayback playback)
     {
         _read = () => new StatsSample(
             _clock.Elapsed,
@@ -39,8 +40,9 @@ internal sealed class StatsPanel
             playback.Width,
             playback.Height,
             playback.Lag,
-            audioBitrate,
-            audio.Received);
+            format?.Bitrate,
+            audio.Received,
+            format?.Codec == AudioCodec.Opus ? "Opus" : "AAC");
         _last = _read();
         _text.Text = "";
         _text.Visibility = Visibility.Visible;
