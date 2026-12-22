@@ -80,9 +80,9 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             writer.WriteNumber("fps", Fps);
             writer.WriteBoolean("input", Input);
             writer.WriteString("nonce", Convert.ToHexStringLower(Nonce));
-            if (Video == VideoCodec.H265)
+            if (Video != VideoCodec.H264)
             {
-                writer.WriteString("videoCodec", "h265");
+                writer.WriteString("videoCodec", Video.WireName());
             }
 
             if (Audio is { } audio)
@@ -126,20 +126,15 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
     }
 
     // Absent = H.264.
-    private static VideoCodec ReadVideoCodec(JsonElement root)
-    {
-        if (!root.TryGetProperty("videoCodec", out _))
-        {
-            return VideoCodec.H264;
-        }
-
-        return ReadString(root, "videoCodec") switch
-        {
-            "h264" => VideoCodec.H264,
-            "h265" => VideoCodec.H265,
-            _ => throw Invalid("Hello video codec is not supported."),
-        };
-    }
+    private static VideoCodec ReadVideoCodec(JsonElement root) =>
+        !root.TryGetProperty("videoCodec", out _)
+            ? VideoCodec.H264
+            : ReadString(root, "videoCodec") switch
+            {
+                "h264" => VideoCodec.H264,
+                "h265" => VideoCodec.H265,
+                _ => throw Invalid("Hello video codec is not supported."),
+            };
 
     // Absent = no audio.
     private static AudioFormat? ReadAudio(JsonElement root)

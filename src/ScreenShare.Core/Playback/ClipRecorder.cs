@@ -32,7 +32,7 @@ public sealed class ClipRecorder : IDisposable
             }
 
             var span = sample.AccessUnit.Span;
-            var keyframe = FrameQueue.ContainsKeyframe(span, _codec) ? 1 : 0;
+            var keyframe = _codec.IsKeyframe(span) ? 1 : 0;
             _video.Write(span);
             _index.WriteLine($"{_clock.ElapsedMilliseconds},{sample.PtsUs},{span.Length},{keyframe}");
         }

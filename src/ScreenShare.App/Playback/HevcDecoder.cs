@@ -2,11 +2,11 @@ using Windows.Media.Core;
 
 namespace ScreenShare.App.Playback;
 
-// Whether Media Foundation has an H.265 decoder. Many PCs need "HEVC Video Extensions" from the Microsoft Store.
+// H.264 ships with Windows. H.265 needs "HEVC Video Extensions" from the Microsoft Store or the PC maker.
 internal static class HevcDecoder
 {
     // false also when Windows cannot list its codecs.
-    public static async Task<bool> IsInstalledAsync()
+    public static async Task<bool> IsPresentAsync()
     {
         try
         {

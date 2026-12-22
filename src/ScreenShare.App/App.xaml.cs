@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using ScreenShare.App.Discovery;
-using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.Core.Net;
 
@@ -31,7 +30,6 @@ public partial class App : Application
 
         try
         {
-            viewModel.ShowHevc(await HevcDecoder.IsInstalledAsync());
             _certificate = TlsCertificate.CreateSelfSigned();
             _host = new ReceiverHost(_certificate, new DnsSdAdvertiser());
             _host.SessionStarted += _window.Attach;

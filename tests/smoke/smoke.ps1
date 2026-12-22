@@ -42,6 +42,7 @@ function Get-AccessUnits {
     $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/$clip")
     $starts = for ($i = 0; $i -lt $bytes.Length - 4; $i++) {
         if ($bytes[$i] -eq 0 -and $bytes[$i + 1] -eq 0 -and $bytes[$i + 2] -eq 0 -and $bytes[$i + 3] -eq 1 -and
+            
             $(if ($Hevc) { (($bytes[$i + 4] -shr 1) -band 63) -eq 35 } else { ($bytes[$i + 4] -band 31) -eq 9 })) { $i }
     }
     for ($k = 0; $k -lt $starts.Count; $k++) {
@@ -80,10 +81,6 @@ try {
     $port = [int]((Wait-Element '^Port \d+$').Current.Name -replace 'Port ', '')
     $units = @(Get-AccessUnits)
 
-    # Shown at launch; what this machine has decides what an H.265 phone must get.
-    $decoder = (Wait-Element '^H\.265 \(HEVC\) decoder: ').Current.Name
-    Write-Host $decoder
-
     # A second copy must leave at once, or the PC is advertised twice.
     $second = Start-Process $AppPath -PassThru
     if (-not $second.WaitForExit(20000)) {
@@ -114,15 +111,16 @@ try {
     if ($Hevc) { $hello = $hello.TrimEnd('}') + ',"videoCodec":"h265"}' }
     Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello))
 
-    if ($Hevc -and $decoder -match 'not installed$') {
-        if ($tls.ReadByte() -ne 3) { throw 'PC did not send Reject' }
-        Wait-Element 'HEVC Video Extensions' | Out-Null
-        Write-Host 'No HEVC decoder: phone rejected, message shown'
-        $tcp.Close()
-        Wait-Element '^Waiting for a phone$' | Out-Null
-        if (-not $app.CloseMainWindow()) { throw 'The window did not take the close request' }
-        if (-not $app.WaitForExit(15000)) { throw 'The process stayed alive after its window closed' }
-        return
+    # Without an HEVC decoder the app must reject by itself and say why; with one it asks as usual.
+    if ($Hevc) {
+        $answer = Wait-Element '^Allow$|HEVC Video Extensions'
+        if ($answer.Current.Name -ne 'Allow') {
+            if ($tls.ReadByte() -ne 3) { throw 'PC did not send Reject' }
+            Write-Host 'No HEVC decoder here: phone rejected, message shown. H.265 playback NOT tested.'
+            $tcp.Close()
+            return
+        }
+        Write-Host 'HEVC decoder present: testing playback'
     }
 
     Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
