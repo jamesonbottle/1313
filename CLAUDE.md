@@ -8,6 +8,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15, M16 done; M13 (keyboard) planned only
 - Untested - M9 (60 fps and custom sizes), M10, M11 and M16 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
 - Next - check M9 to M11 and M16 on devices
+- H.265 sizes (user check 2026-12-23) - 540x1200 plays clean; 864x1920 (automatic) showed only the left part; cause not known (phone encoder or PC decoder)
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
