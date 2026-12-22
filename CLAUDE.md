@@ -16,7 +16,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; checked on devices (phone side: 1414 M6)
 - [x] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; checked on devices
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
-- [ ] M9 FPS, resolution and bitrate controls - written 2026-12-22; controls are on the phone (1414 M9), set before a session; no PC code or protocol change needed (Hello carries width, height, fps); tick after a device check
+- [ ] M9 FPS, resolution and bitrate controls - rewritten 2026-12-22 on the phone; controls are on the phone (1414 M9), set before a session; no PC code or protocol change needed (Hello carries width, height, fps); tick after a device check
 
 ## Rules
 
