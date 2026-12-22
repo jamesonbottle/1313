@@ -3,6 +3,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
 using Windows.Media.Core;
+using Windows.Media.Devices;
 using Windows.Media.MediaProperties;
 using Windows.Media.Playback;
 
@@ -29,7 +30,12 @@ internal sealed class DecoderRun : IDisposable
     {
         _frames = frames;
         _audio = audio;
-        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline());
+
+        // A player given audio on a PC without any output device cannot be relied on; show the video alone.
+        var played = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default) is { Length: > 0 }
+            ? hello.Audio
+            : null;
+        _gate = new DecoderGate(played is null ? null : new PlaybackTimeline());
         _onSample = onSample;
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
@@ -46,7 +52,7 @@ internal sealed class DecoderRun : IDisposable
             BufferTime = TimeSpan.Zero,
             CanSeek = false,
         };
-        if (hello.Audio is { } sound)
+        if (played is { } sound)
         {
             var aac = AudioEncodingProperties.CreateAacAdts(
                 (uint)sound.SampleRate, (uint)sound.Channels, (uint)sound.Bitrate);
