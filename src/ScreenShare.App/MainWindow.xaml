@@ -30,8 +30,10 @@
                 Opacity="0.6"
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
         </StackPanel>
+        <!-- The text over the video takes no mouse input: clicks and the wheel go through to the player. -->
         <!-- Always visible during an unencrypted session, also over the video. -->
         <TextBlock
+            IsHitTestVisible="False"
             Margin="8"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
@@ -41,6 +43,7 @@
         <!-- Stays visible over the video; also what the CI smoke test reads. -->
         <TextBlock
             x:Name="Badge"
+            IsHitTestVisible="False"
             Margin="8"
             HorizontalAlignment="Left"
             VerticalAlignment="Bottom"
@@ -49,6 +52,7 @@
         <!-- Live numbers to find where frames get lost; only while video plays. -->
         <TextBlock
             x:Name="Stats"
+            IsHitTestVisible="False"
             Margin="8"
             TextAlignment="Right"
             HorizontalAlignment="Right"

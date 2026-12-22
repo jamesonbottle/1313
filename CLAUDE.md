@@ -197,6 +197,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Video larger than the screen - the minimum is then the largest size that fits, so the window cannot shrink at all; a lower resolution on the phone (M9) leaves room
 - Full screen - the screen's shape differs from the video's, so bars stay there
 - "name (1)" in the phone's list - the PC is advertised twice, usually by two running copies; the phone saves no PC, the list comes from the network
+- Overlays - text drawn over the video (stats, badge, Unencrypted) needs IsHitTestVisible False, or it swallows mouse input meant for the phone
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation or a custom size; the phone removes the bars from control coordinates (1414 FrameMapping), PC maps over the whole frame
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual
