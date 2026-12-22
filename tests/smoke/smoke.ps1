@@ -61,6 +61,16 @@ try {
     $hello = '{"proto":1,"name":"CI phone","width":288,"height":640,"fps":30,"input":false,"nonce":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}'
     Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello))
 
+    Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out RECT r);
+public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+    $app.Refresh()
+    $window = $app.MainWindowHandle
+    $before = [Smoke.User32+RECT]::new()
+    [Smoke.User32]::GetClientRect($window, [ref]$before) | Out-Null
+
     $allow = Wait-Element '^Allow$'
     $allow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     if ($tls.ReadByte() -ne 2) { throw 'PC did not send Accept' }
@@ -84,32 +94,24 @@ try {
     $stats = Wait-Element '(?s)^H\.264 .* to decoder [1-9]' 15 -While $feed
     Write-Host "Stats panel:`n$($stats.Current.Name)"
 
-    # A window made far too wide for the 288x640 video must return to its shape.
-    Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
-[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
-[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out RECT r);
-public struct RECT { public int Left, Top, Right, Bottom; }
-'@
-    $app.Refresh()
-    $window = $app.MainWindowHandle
-    if (-not [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 900, 700, 0x0004)) { throw 'Resize failed' }
-    Start-Sleep -Seconds 2
-    $rect = [Smoke.User32+RECT]::new()
-    [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
-    Write-Host "Client after resize: $($rect.Right)x$($rect.Bottom)"
-    if ([Math]::Abs($rect.Right - $rect.Bottom * 288 / 640) -gt 1) { throw 'Window does not have the shape of the video' }
-
-    # Nor can it be made smaller than the video.
-    if (-not [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, 200, 300, 0x0004)) { throw 'Resize failed' }
-    Start-Sleep -Seconds 2
-    [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
-    Write-Host "Client after shrink: $($rect.Right)x$($rect.Bottom)"
-    if ($rect.Right -lt 288 -or $rect.Bottom -lt 640) { throw 'Window is smaller than the video' }
+    # While the video shows, the window keeps its shape and is never smaller than it.
+    foreach ($size in @(900, 700), @(200, 300)) {
+        if (-not [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, $size[0], $size[1], 0x0004)) { throw 'Resize failed' }
+        Start-Sleep -Seconds 2
+        $rect = [Smoke.User32+RECT]::new()
+        [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
+        Write-Host "Asked for $($size -join 'x'), client is $($rect.Right)x$($rect.Bottom)"
+        if ([Math]::Abs($rect.Right - $rect.Bottom * 288 / 640) -gt 1) { throw 'Window does not have the shape of the video' }
+        if ($rect.Bottom -lt 640) { throw 'Window is smaller than the video' }
+    }
 
     Send-Frame 6 ([byte[]]@())
     $tcp.Close()
     Wait-Element '^Waiting for a phone$' | Out-Null
     Write-Host 'Back to waiting'
+    $rect = [Smoke.User32+RECT]::new()
+    [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
+    if ($rect.Right -ne $before.Right -or $rect.Bottom -ne $before.Bottom) { throw 'Window did not get its old size back' }
 }
 finally {
     if (-not $app.HasExited) { Stop-Process $app }

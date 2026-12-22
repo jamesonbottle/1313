@@ -5,6 +5,7 @@ using ScreenShare.App.Input;
 using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.App.Views;
+using ScreenShare.Core.Display;
 using ScreenShare.Core.Net;
 using ScreenShare.Core.Protocol;
 
@@ -17,17 +18,15 @@ public sealed partial class MainWindow : Window
     private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
     private readonly StatsPanel _stats;
-    private readonly AspectLock _aspect;
-    private readonly Fullscreen _fullscreen;
+    private readonly VideoWindow _videoWindow;
 
     public MainWindow(MainViewModel viewModel)
     {
         ViewModel = viewModel;
         InitializeComponent();
         _capture = new PointerCapture(Video);
-        _fullscreen = new Fullscreen(AppWindow);
         _stats = new StatsPanel(Stats);
-        _aspect = new AspectLock(this);
+        _videoWindow = new VideoWindow(this);
     }
 
     public MainViewModel ViewModel { get; }
@@ -59,7 +58,8 @@ public sealed partial class MainWindow : Window
         // Control is off at every session start and offered only when the phone allowed it.
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = hello.Input ? Visibility.Visible : Visibility.Collapsed;
-        _capture.Attach(session, hello.Width, hello.Height);
+        var video = new VideoShape(hello.Width, hello.Height);
+        _capture.Attach(session, video);
         var playback = new VideoPlayback(Video, session, hello);
         playback.Playing += () => ShowBadge("Playing");
         playback.Recovering += () => ShowBadge("Recovering");
@@ -72,7 +72,7 @@ public sealed partial class MainWindow : Window
         _playback = playback;
         playback.Start();
         _stats.Start(session.Frames, playback);
-        _aspect.Lock(hello.Width, hello.Height);
+        _videoWindow.Show(video);
         Info.Visibility = Visibility.Collapsed;
     }
 
@@ -85,19 +85,19 @@ public sealed partial class MainWindow : Window
 
     private void OnFullscreenKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        _fullscreen.Toggle();
+        _videoWindow.ToggleFullScreen();
         args.Handled = true;
     }
 
     private void OnEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
-        args.Handled = _fullscreen.Exit();
+        args.Handled = _videoWindow.ExitFullScreen();
 
     // Ignored while Control is on: the double click is also two taps on the phone.
     private void OnVideoDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         if (!ControlSwitch.IsOn)
         {
-            _fullscreen.Toggle();
+            _videoWindow.ToggleFullScreen();
         }
     }
 
@@ -135,8 +135,7 @@ public sealed partial class MainWindow : Window
         Video.Visibility = Visibility.Collapsed;
         Badge.Visibility = Visibility.Collapsed;
         StopButton.Visibility = Visibility.Collapsed;
-        _fullscreen.Exit();
-        _aspect.Unlock();
+        _videoWindow.Hide();
         Info.Visibility = Visibility.Visible;
         _playingSession = null;
     }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using ScreenShare.Core.Display;
 using ScreenShare.Core.Input;
 using ScreenShare.Core.Net;
 using ScreenShare.Core.Protocol;
@@ -18,8 +19,7 @@ internal sealed class PointerCapture
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly DispatcherTimer _trailingMove = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private ReceiverSession? _session;
-    private int _videoWidth;
-    private int _videoHeight;
+    private VideoShape _video;
     private bool _enabled;
 
     public PointerCapture(FrameworkElement element)
@@ -58,11 +58,10 @@ internal sealed class PointerCapture
         }
     }
 
-    public void Attach(ReceiverSession session, int videoWidth, int videoHeight)
+    public void Attach(ReceiverSession session, VideoShape video)
     {
         _session = session;
-        _videoWidth = videoWidth;
-        _videoHeight = videoHeight;
+        _video = video;
     }
 
     // Call before the session is gone: finishes an open touch so no finger stays down on the phone.
@@ -83,7 +82,7 @@ internal sealed class PointerCapture
     }
 
     private NormalizedPoint? Map(PointerPoint point, bool clamp) => PointerMapper.Map(
-        point.Position.X, point.Position.Y, _element.ActualWidth, _element.ActualHeight, _videoWidth, _videoHeight, clamp);
+        point.Position.X, point.Position.Y, _element.ActualWidth, _element.ActualHeight, _video, clamp);
 
     private void OnPointer(object sender, PointerRoutedEventArgs e)
     {

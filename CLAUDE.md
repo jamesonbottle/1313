@@ -18,7 +18,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
 - [x] M9 Custom bitrate and resolution, 30 or 60 fps - phone only (1414 M9), fixed for a session; no PC code change (Hello carries size and fps, stats panel shows them); not checked on devices
 - [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
-- [x] M11 Window takes the video's shape - no bars while restored (AspectLock, AspectLimit); side edges cannot widen past the video, never smaller than the video's resolution unless the screen is, maximize off while playing, rotation not accommodated; not checked on devices; PC only
+- [x] M11 Window takes the video's shape - no bars while restored, side edges only narrow, never smaller than the video's resolution unless the screen is, maximize off while playing, rotation not accommodated; all window sizing and video geometry rewritten from scratch (VideoWindow, WindowSizing, VideoShape, PointerMapper); not checked on devices; PC only
 - [ ] M12 Audio (plan only) - phone audio as AAC-LC, bitrate a custom field on the phone, 64-320 kbps, saved with the M9 settings; audio in sync with video
   - Protocol - audio frame types from the reserved 10-1F, each with ptsUs; codec config and bitrate announced; PROTOCOL.md in both repos
   - Sync - one clock and one zero for audio and video ptsUs on the phone; DecoderGate now replaces video ptsUs with the PC clock, which must change to a shared mapping for both streams, or they drift
@@ -135,7 +135,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
 - Stats/StatsSample.cs - cumulative counters of a session at one moment
 - Stats/StatsReport.cs - two samples → stats panel text
-- Display/AspectLimit.cs - video size and dragged edge → window rectangle without bars
+- Display/VideoShape.cs - video size → matching width or height, rectangle of the video in a view
+- Display/WindowSizing.cs - allowed window sizes for a video and where a border drag lands
 
 ### src/ScreenShare.App (WinUI 3)
 
@@ -148,8 +149,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ViewModels/MainViewModel.cs - PC name, status text, port, Unencrypted
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
 - Views/StatsPanel.cs - once a second while playing: reads the counters and shows StatsReport in the bottom-right text
-- Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
-- Views/AspectLock.cs - while playing, the window has the video's shape and at least its size; restores the old size afterwards
+- Views/VideoWindow.cs - window size: full screen, and while playing only the sizes WindowSizing allows; restores the old size afterwards
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
@@ -172,7 +172,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
-- AspectLimitTests.cs - side edges, height drives width, fixed corner, minimum size
+- VideoShapeTests.cs - matching sides, centring
+- WindowSizingTests.cs - drags of edges and corners, range from video to screen
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
 - PlainTransportTests.cs - plaintext loopback: Hello → consent (null code) → Accept → Video; SendInput refused; TLS on the same listener; unknown first byte closed
 
