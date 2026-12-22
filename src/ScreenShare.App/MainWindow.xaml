@@ -16,31 +16,20 @@
             DoubleTapped="OnVideoDoubleTapped"
             Stretch="Uniform"
             Visibility="Collapsed" />
-        <!-- The waiting screen; hidden as a whole while video plays. -->
-        <Grid x:Name="Info">
+        <StackPanel x:Name="Info" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Padding="24">
             <TextBlock
-                Margin="8"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Top"
-                Opacity="0.5"
-                Text="{x:Bind ViewModel.HevcDecoder, Mode=OneWay}" />
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Padding="24">
-                <TextBlock
-                    HorizontalAlignment="Center"
-                    Style="{StaticResource TitleTextBlockStyle}"
-                    Text="{x:Bind ViewModel.PcName}" />
-                <TextBlock
-                    HorizontalAlignment="Center"
-                    TextWrapping="Wrap"
-                    Text="{x:Bind ViewModel.Status, Mode=OneWay}" />
-                <TextBlock
-                    HorizontalAlignment="Center"
-                    Opacity="0.6"
-                    Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
-            </StackPanel>
-            <!-- Why a phone was turned away; stays until closed or the next phone. -->
-            <InfoBar x:Name="NoDecoder" Margin="8" VerticalAlignment="Bottom" Severity="Warning" />
-        </Grid>
+                HorizontalAlignment="Center"
+                Style="{StaticResource TitleTextBlockStyle}"
+                Text="{x:Bind ViewModel.PcName}" />
+            <TextBlock
+                HorizontalAlignment="Center"
+                TextWrapping="Wrap"
+                Text="{x:Bind ViewModel.Status, Mode=OneWay}" />
+            <TextBlock
+                HorizontalAlignment="Center"
+                Opacity="0.6"
+                Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
+        </StackPanel>
         <!-- The text over the video takes no mouse input: clicks and the wheel go through to the player. -->
         <!-- Always visible during an unencrypted session, also over the video. -->
         <TextBlock

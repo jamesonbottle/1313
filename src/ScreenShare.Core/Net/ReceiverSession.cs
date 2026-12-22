@@ -207,7 +207,7 @@ public sealed class ReceiverSession
             switch (frame.Value.Type)
             {
                 case FrameType.Video:
-                    Frames.Offer(VideoSample.Parse(frame.Value.Payload, Hello!.Video));
+                    Frames.Offer(VideoSample.Parse(frame.Value.Payload));
                     break;
                 case FrameType.Audio when Hello?.Audio is { } audio:
                     Audio.Offer(AudioSample.Parse(frame.Value.Payload, audio.Codec));

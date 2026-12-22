@@ -16,7 +16,7 @@ public class FrameQueueTests
     // Parameter sets only, no slice.
     private static readonly byte[] ParameterSetsOnly = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2];
 
-    private static VideoSample Sample(long pts, byte[] accessUnit) => new(pts, accessUnit, VideoCodec.H264.IsKeyframe(accessUnit));
+    private static VideoSample Sample(long pts, byte[] accessUnit) => new(pts, accessUnit);
 
     [Fact]
     public void DepthCountsWaitingFrames()

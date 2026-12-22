@@ -26,9 +26,7 @@ internal sealed class DecoderRun : IDisposable
     private readonly MediaSource _source;
     private int _playing;
 
-    public DecoderRun(
-        FrameQueue frames, AudioQueue audio, HelloMessage hello, byte[] sequenceHeader,
-        Action onSample, Action<TimeSpan> onRendered)
+    public DecoderRun(FrameQueue frames, AudioQueue audio, HelloMessage hello, Action onSample, Action<TimeSpan> onRendered)
     {
         _frames = frames;
         _audio = audio;
@@ -38,7 +36,7 @@ internal sealed class DecoderRun : IDisposable
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
 
-        var video = VideoDecoders.Describe(hello.Video, sequenceHeader);
+        var video = VideoEncodingProperties.CreateH264();
         video.Width = (uint)hello.Width;
         video.Height = (uint)hello.Height;
         video.FrameRate.Numerator = (uint)hello.Fps;
@@ -169,14 +167,14 @@ internal sealed class DecoderRun : IDisposable
                 await _audio.WaitForAsync(frame.PtsUs, _stop.Token);
             }
 
-            if (!_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp))
+            if (!_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp, out var keyframe))
             {
                 continue;
             }
 
             var sample = MediaStreamSample.CreateFromBuffer(frame.AccessUnit.ToArray().AsBuffer(), timestamp);
             sample.Duration = _frameDuration;
-            sample.KeyFrame = frame.Keyframe;
+            sample.KeyFrame = keyframe;
             _onSample();
             return sample;
         }

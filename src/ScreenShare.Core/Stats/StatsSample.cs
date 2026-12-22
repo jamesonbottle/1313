@@ -21,5 +21,4 @@ public sealed record StatsSample(
     TimeSpan? Lag,
     int? AudioBitrate = null,
     long AudioReceived = 0,
-    string AudioName = "AAC",
-    string VideoName = "H.264");
+    string AudioName = "AAC");

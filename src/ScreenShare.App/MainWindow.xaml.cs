@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using ScreenShare.App.Input;
@@ -72,7 +71,7 @@ public sealed partial class MainWindow : Window
         };
         _playback = playback;
         playback.Start();
-        _stats.Start(session.Frames, session.Audio, hello.Audio, hello.Video, playback);
+        _stats.Start(session.Frames, session.Audio, hello.Audio, playback);
         _videoWindow.Show(video);
         Info.Visibility = Visibility.Collapsed;
     }
@@ -141,39 +140,8 @@ public sealed partial class MainWindow : Window
         _playingSession = null;
     }
 
-    // Also refreshes the status line: the extension may be installed while the app runs.
-    public async Task<bool> CheckDecoderAsync(VideoCodec codec)
-    {
-        var present = await VideoDecoders.IsPresentAsync(codec);
-        if (codec == VideoCodec.H265)
-        {
-            ViewModel.ShowHevcDecoder(present);
-        }
-
-        return present;
-    }
-
-    // Says so on the waiting screen instead of asking the user to allow a phone that cannot be shown.
-    private void ShowNoDecoder(string phoneName, VideoCodec codec)
-    {
-        var message = $"{phoneName} wants to send {codec.Label} video, but Windows has no decoder for it. " +
-            "Install HEVC Video Extensions from the Microsoft Store, or choose H.264 on the phone.";
-        NoDecoder.Title = $"{codec.Label} is not available on this PC";
-        NoDecoder.Message = message;
-        AutomationProperties.SetName(NoDecoder, message);
-        NoDecoder.IsOpen = true;
-    }
-
     private async Task AskAsync(ReceiverSession session, ConsentRequest request)
     {
-        NoDecoder.IsOpen = false;
-        if (session.Hello is { } hello && !await CheckDecoderAsync(hello.Video))
-        {
-            request.Deny();
-            ShowNoDecoder(request.PhoneName, hello.Video);
-            return;
-        }
-
         // WinUI allows one open ContentDialog; let the previous one finish closing.
         await _dialogClosed;
         if (request.Decision.IsCompleted)
