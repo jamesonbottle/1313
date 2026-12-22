@@ -59,6 +59,7 @@ internal sealed class VideoPlayback : IDisposable
     {
         var run = new DecoderRun(
             _session.Frames,
+            _session.Audio,
             _hello,
             () => Interlocked.Increment(ref _fed),
             lag =>

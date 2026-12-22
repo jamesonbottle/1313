@@ -1,5 +1,5 @@
 # Boots the published app, plays the part of a phone, and checks that video starts to play.
-param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe')
+param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
@@ -50,6 +50,21 @@ function Get-AccessUnits {
     }
 }
 
+# Splits the ADTS tone by the frame length in each header.
+function Get-AudioFrames {
+    $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/tone.aac")
+    for ($i = 0; $i + 7 -le $bytes.Length; $i += $length) {
+        $length = (($bytes[$i + 3] -band 3) -shl 11) -bor ($bytes[$i + 4] -shl 3) -bor ($bytes[$i + 5] -shr 5)
+        , [byte[]]$bytes[$i..($i + $length - 1)]
+    }
+}
+
+function Get-Pts([double]$Microseconds) {
+    $pts = [BitConverter]::GetBytes([long]$Microseconds)
+    [Array]::Reverse($pts)
+    , [byte[]]$pts
+}
+
 try {
     Wait-Element '^Waiting for a phone$' | Out-Null
     $port = [int]((Wait-Element '^Port \d+$').Current.Name -replace 'Port ', '')
@@ -70,6 +85,10 @@ try {
     $tls = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
     $tls.AuthenticateAsClient('screenshare')
     $hello = '{"proto":1,"name":"CI phone","width":288,"height":640,"fps":30,"input":false,"nonce":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}'
+    if ($Audio) {
+        $hello = $hello.TrimEnd('}') + ',"audio":{"sampleRate":48000,"channels":2,"bitrate":128000}}'
+        $tones = @(Get-AudioFrames)
+    }
     Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello))
 
     Add-Type -Namespace Smoke -Name User32 -MemberDefinition @'
@@ -87,12 +106,16 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     if ($tls.ReadByte() -ne 2) { throw 'PC did not send Accept' }
 
     $script:sent = 0
+    $script:heard = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $feed = {
         # Everything that is due by now, looping the clip.
+        while ($Audio -and $script:heard -lt $clock.Elapsed.TotalSeconds * 48000 / 1024) {
+            Send-Frame 16 ((Get-Pts ($script:heard * 1024 * 1000000 / 48000)) + $tones[$script:heard % $tones.Count])
+            $script:heard++
+        }
         while ($script:sent -lt $clock.Elapsed.TotalSeconds * 30) {
-            $pts = [BitConverter]::GetBytes([long]($script:sent * 1000000 / 30))
-            [Array]::Reverse($pts)
+            $pts = Get-Pts ($script:sent * 1000000 / 30)
             Send-Frame 4 ($pts + $units[$script:sent % $units.Count])
             $script:sent++
         }
@@ -104,6 +127,14 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     # The stats panel fills once a second; the log shows what this machine's player reports.
     $stats = Wait-Element '(?s)^H\.264 .* to decoder [1-9]' 15 -While $feed
     Write-Host "Stats panel:`n$($stats.Current.Name)"
+
+    # Video must keep flowing next to audio, not only start: watch it for a few more seconds.
+    if ($Audio) {
+        $later = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $later) { & $feed; Start-Sleep -Milliseconds 100 }
+        $stats = Wait-Element '(?s)to decoder [1-9].*AAC 128 kbit/s' 15 -While $feed
+        Write-Host "Stats panel with audio:`n$($stats.Current.Name)"
+    }
 
     # While the video shows, the window keeps its shape and is never smaller than it.
     foreach ($size in @(900, 700), @(200, 300)) {

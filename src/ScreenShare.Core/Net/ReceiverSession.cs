@@ -3,7 +3,7 @@ using ScreenShare.Core.Protocol;
 
 namespace ScreenShare.Core.Net;
 
-// One phone connection: Hello, consent, Accept or Reject, then Video until Bye or close.
+// One phone connection: Hello, consent, Accept or Reject, then Video and Audio until Bye or close.
 // Attach ConsentRequested and Ended before RunAsync starts. Events fire on thread-pool threads.
 public sealed class ReceiverSession
 {
@@ -27,6 +27,9 @@ public sealed class ReceiverSession
     }
 
     public FrameQueue Frames { get; }
+
+    // Stays empty when Hello announced no audio.
+    public AudioQueue Audio { get; } = new();
 
     public HelloMessage? Hello { get; private set; }
 
@@ -90,6 +93,7 @@ public sealed class ReceiverSession
             await _outbox.CloseAsync(bye ? FrameType.Bye : null, error is null ? ByeTimeout : TimeSpan.Zero);
 
             Frames.Complete();
+            Audio.Complete();
             try
             {
                 await _stream.DisposeAsync();
@@ -192,6 +196,9 @@ public sealed class ReceiverSession
             {
                 case FrameType.Video:
                     Frames.Offer(VideoSample.Parse(frame.Value.Payload));
+                    break;
+                case FrameType.Audio when Hello?.Audio is not null:
+                    Audio.Offer(AudioSample.Parse(frame.Value.Payload));
                     break;
                 case FrameType.Bye:
                     return;

@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11 done; M12 (audio) and M13 (keyboard) planned only
-- Untested - M9 (60 fps and custom sizes), M10 and M11 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M9 to M11 on devices
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12 done; M13 (keyboard) planned only
+- Untested - M9 (60 fps and custom sizes), M10, M11 and M12 (audio) on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 to M12 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -19,10 +19,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M9 Custom bitrate and resolution, 30 or 60 fps - phone only (1414 M9), fixed for a session; no PC code change (Hello carries size and fps, stats panel shows them); not checked on devices
 - [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
 - [x] M11 Window takes the video's shape - no bars while restored, side edges only narrow, never smaller than the video's resolution unless the screen is, maximize off while playing, rotation not accommodated; all window sizing and video geometry rewritten from scratch (VideoWindow, WindowSizing, VideoShape, PointerMapper); not checked on devices; PC only
-- [ ] M12 Audio (plan only) - phone audio as AAC-LC, bitrate a custom field on the phone, 64-320 kbps, saved with the M9 settings; audio in sync with video
-  - Protocol - audio frame types from the reserved 10-1F, each with ptsUs; codec config and bitrate announced; PROTOCOL.md in both repos
-  - Sync - one clock and one zero for audio and video ptsUs on the phone; DecoderGate now replaces video ptsUs with the PC clock, which must change to a shared mapping for both streams, or they drift
-  - PC - AAC as a second stream descriptor on the same MediaStreamSource (platform decoder); phone side is 1414 M12
+- [x] M12 Audio - AAC-LC ADTS in Audio frames (0x10), Hello `audio`, second stream on the MediaStreamSource, DecoderGate with a shared PlaybackTimeline when there is audio (video alone keeps PC-clock stamps); not checked on devices; phone side is 1414 M12
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 
@@ -50,7 +47,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Pipeline
 
-phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → FrameQueue → MediaStreamSource (Media Foundation decode) → MediaPlayerElement
+phone MediaProjection → MediaCodec H.264 → TLS TCP → ReceiverSession → FrameQueue → MediaStreamSource (Media Foundation decode) → MediaPlayerElement; audio: AudioRecord → AAC → the same socket → AudioQueue → the same MediaStreamSource
 
 Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → PointerMapper → InputMessage → ReceiverSession → SslStream → phone
 
@@ -83,6 +80,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
 - Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use)
 - Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
+- AAC framing - ADTS with AudioEncodingProperties.CreateAacAdts (header carries the config) - raw AAC with a separate codec config frame
+- A/V sync - one PlaybackTimeline maps both ptsUs to the PC clock, follows the least delayed sample, 80 ms margin - arrival-time stamps per stream (drift apart); phone ptsUs as is (drifts from the PC clock)
+- Audio backlog - AudioQueue drops the oldest - waiting like video (adds delay; AAC frames stand alone)
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
@@ -107,8 +107,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - ScreenShare.slnx - solution for IDEs; CI builds projects directly
 - docs/PROTOCOL.md - wire spec shared with 1414
 - .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed); on `debug` a pre-release `debug-N`
-- .gitattributes - .h264 as binary
+- .gitattributes - .h264 and .aac as binary
 - tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, expects the app to return to waiting
+- tests/smoke/tone.aac - 2 s of 48 kHz stereo AAC-LC ADTS (ffmpeg sine); `smoke.ps1 -Audio` sends it with the video
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
@@ -118,6 +119,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Protocol/Frame.cs - one decoded frame: type and payload
 - Protocol/FrameCodec.cs - reads and writes frames on a Stream (BinaryPrimitives, ReadExactlyAsync); enforces 8 MiB cap; read returns null on a clean close, EndOfStreamException inside a frame, InvalidDataException on unknown type or oversize
 - Protocol/HelloMessage.cs - Hello record with System.Text.Json (de)serialize; Parse validates every PROTOCOL.md limit (proto, name, size, fps, nonce) and throws InvalidDataException; optional `input` flag, default false
+- Protocol/AudioFormat.cs - the Hello `audio` object: sample rate, channels, bitrate and their limits
+- Protocol/AudioSample.cs - Audio frame payload split into ptsUs and ADTS frame; rejects short, unframed and negative pts
 - Protocol/VideoSample.cs - Video frame payload split into ptsUs and access unit; rejects short payloads and negative pts
 - Protocol/InputMessage.cs - Pointer, Scroll, Nav records; encode to frame payload (u16 and i16 big-endian)
 - Input/PointerMapper.cs - view point + view size + video size → normalized u16 inside the letterboxed video rectangle; outside it null, or the edge with clamp; wheel notch → Scroll dy
@@ -131,7 +134,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Net/IServiceAdvertiser.cs - register and unregister the listener; implemented by DnsSdAdvertiser
 - Net/ReceiverHost.cs - listener and advertisement: Listen, AdvertiseAsync, withdraw on dispose; raises SessionStarted
 - Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() drains queued control frames, then sends Bye; RequestKeyframe() for decode errors; all writes go through Outbox; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
-- Playback/DecoderGate.cs - per decoder run: refuses frames before the first IDR; strictly increasing local timestamps; keyframe flag
+- Playback/DecoderGate.cs - per decoder run: refuses video and audio before the first IDR; strictly increasing timestamps per stream; keyframe flag; uses PlaybackTimeline when given one
+- Playback/PlaybackTimeline.cs - ptsUs → local time, shared by audio and video
+- Playback/AudioQueue.cs - bounded Channel of AudioSample, drops the oldest; counter Received
 - Playback/RestartBudget.cs - at most 3 decoder restarts in any 10 s
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
 - Stats/StatsSample.cs - cumulative counters of a session at one moment
@@ -155,7 +160,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
-- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
+- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264 plus AAC when announced, IsLive, BufferTime 0) pulling from FrameQueue and AudioQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
 
 ### tests/ScreenShare.Core.Tests
 
@@ -166,6 +171,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - FrameQueueTests.cs - drop-until-IDR behavior, depth
 - StatsReportTests.cs - rates, totals, unreported values
 - DecoderGateTests.cs - IDR gate, timestamps
+- PlaybackTimelineTests.cs - jitter, early arrival, stall, equal stamps for audio and video
+- AudioTests.cs - Hello `audio`, payload split, queue drop
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release
 - WheelAccumulatorTests.cs - fractions, direction change
@@ -181,6 +188,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 
 ## Gotchas
 
+- Audio - a session that announces audio and then sends none may stall video (the player waits for both streams); not checked
+- Old PC build - closes the session on the first Audio frame; update both apps together
 - Sample timestamps - a live MediaStreamSource drops samples behind its clock; the phone's ptsUs drifts from the PC clock, so DecoderGate stamps with the PC clock; symptom of the old way: 30 fps in and played, but the picture refreshed only at each IDR and was blocky between
 
 - Choppy video - read the stats panel: `in` far above the phone's fps = encoder not capped; `in` fine but `to decoder` or `shown` low = decoder side; `dropped` and `key requests` climbing = queue overflow, each drop forces a big IDR and blocky video

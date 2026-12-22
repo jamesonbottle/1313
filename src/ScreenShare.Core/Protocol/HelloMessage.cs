@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ScreenShare.Core.Protocol;
 
-public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce)
+public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null)
 {
     public const int ProtoVersion = 1;
     public const int NonceSize = 16;
@@ -58,7 +58,7 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 };
             }
 
-            return new HelloMessage(name, width, height, fps, input, ReadNonce(root));
+            return new HelloMessage(name, width, height, fps, input, ReadNonce(root), ReadAudio(root));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
@@ -79,6 +79,15 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             writer.WriteNumber("fps", Fps);
             writer.WriteBoolean("input", Input);
             writer.WriteString("nonce", Convert.ToHexStringLower(Nonce));
+            if (Audio is { } audio)
+            {
+                writer.WriteStartObject("audio");
+                writer.WriteNumber("sampleRate", audio.SampleRate);
+                writer.WriteNumber("channels", audio.Channels);
+                writer.WriteNumber("bitrate", audio.Bitrate);
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -107,6 +116,32 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
         }
 
         return element.GetString()!;
+    }
+
+    // Absent = no audio.
+    private static AudioFormat? ReadAudio(JsonElement root)
+    {
+        if (!root.TryGetProperty("audio", out var audio))
+        {
+            return null;
+        }
+
+        if (audio.ValueKind != JsonValueKind.Object)
+        {
+            throw Invalid("Hello field 'audio' must be an object.");
+        }
+
+        var sampleRate = ReadInt(audio, "sampleRate");
+        var channels = ReadInt(audio, "channels");
+        var bitrate = ReadInt(audio, "bitrate");
+        if (sampleRate is not (44100 or 48000)
+            || channels is < 1 or > 2
+            || bitrate is < AudioFormat.MinBitrate or > AudioFormat.MaxBitrate)
+        {
+            throw Invalid("Hello audio format is out of range.");
+        }
+
+        return new AudioFormat(sampleRate, channels, bitrate);
     }
 
     private static byte[] ReadNonce(JsonElement root)

@@ -11,4 +11,5 @@ public enum FrameType : byte
     Pointer = 0x07,
     Scroll = 0x08,
     Nav = 0x09,
+    Audio = 0x10,
 }

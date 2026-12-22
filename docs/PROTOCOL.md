@@ -2,7 +2,7 @@
 
 Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same session.
 
-- Roles - PC listens and advertises; phone connects and sends video
+- Roles - PC listens and advertises; phone connects and sends video and audio
 - Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; no TXT keys
 - Reachability - the phone lists a PC only while its port accepts TCP; the PC ignores a connection closed without data
 - Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only when the phone user turns encryption off
@@ -21,7 +21,8 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 | 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
 | 08 | Scroll | PC → phone | `x u16 BE` + `y u16 BE` + `dy i16 BE` |
 | 09 | Nav | PC → phone | `action u8` |
-| 10-1F | reserved | - | audio, later |
+| 10 | Audio | phone → PC | `ptsUs i64 BE` + one AAC frame with ADTS header |
+| 0A-0F, 11-1F | reserved | - | - |
 
 ## Hello JSON
 
@@ -30,6 +31,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - width, height, fps - fixed for the whole session
 - Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
 - input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
+- audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2
 - nonce - 16 random bytes from the phone, hex encoded
 
 ## Encryption
@@ -55,7 +57,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 1. Phone finds PC, connects (TLS, or plaintext after the phone user confirms), sends Hello
 2. Both screens show the pairing code, or an unencrypted warning in plaintext; PC user taps Allow or Deny
 3. PC sends Accept or Reject; Reject is followed by socket close
-4. Phone starts capture, sends Video frames
+4. Phone starts capture, sends Video frames, and Audio frames if Hello had `audio` (Audio without it = protocol error)
 5. Either side sends Bye or closes the socket to end
 6. PC sends RequestKeyframe after dropped frames or decode errors
 
@@ -65,7 +67,14 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - Payload - 8-byte ptsUs, then at least 1 byte of access unit; shorter = protocol error
 - Parameter sets - SPS and PPS prepended to every IDR frame
 - Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
-- Timestamps - ptsUs = microseconds since the first frame, monotonic
+- Timestamps - ptsUs = microseconds since capture start, monotonic; same clock and zero as audio
+
+## Audio format
+
+- Codec - AAC-LC, one ADTS frame (1024 samples) per Audio frame; the ADTS header is the codec config, no separate config frame
+- Payload - 8-byte ptsUs, then the ADTS frame (more than 7 bytes); shorter or without the ADTS syncword = protocol error
+- Timestamps - ptsUs = capture time, on the same clock and zero as video; monotonic
+- Order - the phone writes waiting audio before waiting video; under load it drops the oldest audio
 
 ## Input control
 
@@ -80,7 +89,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 ## Not in v1
 
-- Audio, recording, internet relay
+- Microphone audio, recording, internet relay
 - Keyboard input, multi-touch, hover
 - Saved pairing, trusted devices
 - Resize or rotation renegotiation

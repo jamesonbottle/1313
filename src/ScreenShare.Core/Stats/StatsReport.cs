@@ -20,7 +20,7 @@ public static class StatsReport
             ? string.Create(CultureInfo.InvariantCulture, $"{value.TotalMilliseconds:0} ms")
             : "not reported";
 
-        return string.Join('\n',
+        var text = string.Join('\n',
             $"H.264 {size} · decoder not reported by Media Foundation",
             string.Create(CultureInfo.InvariantCulture,
                 $"in {Rate(before.Received, now.Received):0} fps · to decoder {Rate(before.Fed, now.Fed):0} fps · {rendered}"),
@@ -28,5 +28,10 @@ public static class StatsReport
                 $"{Rate(before.Bytes, now.Bytes) * 8 / 1_000_000:0.0} Mbit/s · queue {now.QueueDepth}/{now.QueueCapacity} · dropped {now.Dropped}"),
             $"key requests {now.DropKeyRequests + now.Restarts} · decode errors {now.DecodeErrors} · restarts {now.Restarts}",
             $"render lag {lag} · end-to-end latency not measurable");
+
+        return now.AudioBitrate is { } bitrate
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"{text}\nAAC {bitrate / 1000} kbit/s · audio in {Rate(before.AudioReceived, now.AudioReceived):0} frames/s")
+            : text;
     }
 }

@@ -74,5 +74,5 @@ public static class FrameCodec
         return new Frame(type, payload);
     }
 
-    private static bool IsKnown(FrameType type) => type is >= FrameType.Hello and <= FrameType.Nav;
+    private static bool IsKnown(FrameType type) => type is (>= FrameType.Hello and <= FrameType.Nav) or FrameType.Audio;
 }

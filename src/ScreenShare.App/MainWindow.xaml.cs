@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
         };
         _playback = playback;
         playback.Start();
-        _stats.Start(session.Frames, playback);
+        _stats.Start(session.Frames, session.Audio, hello.Audio?.Bitrate, playback);
         _videoWindow.Show(video);
         Info.Visibility = Visibility.Collapsed;
     }

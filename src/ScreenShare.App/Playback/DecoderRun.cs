@@ -8,23 +8,28 @@ using Windows.Media.Playback;
 
 namespace ScreenShare.App.Playback;
 
-// One Media Foundation decoder: a MediaStreamSource that pulls from the FrameQueue into a MediaPlayer.
+// One Media Foundation decoder: a MediaStreamSource that pulls from the FrameQueue, and from the
+// AudioQueue when the session has audio, into a MediaPlayer.
 // Never recovers; after Failed it is disposed and a new one made. Events fire on media threads.
 internal sealed class DecoderRun : IDisposable
 {
     private readonly FrameQueue _frames;
     private readonly Action _onSample;
     private readonly Action<TimeSpan> _onRendered;
-    private readonly DecoderGate _gate = new();
+    private readonly AudioQueue _audio;
+    private readonly DecoderGate _gate;
+    private readonly TimeSpan _audioDuration;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _stop = new();
     private readonly TimeSpan _frameDuration;
     private readonly MediaSource _source;
     private int _playing;
 
-    public DecoderRun(FrameQueue frames, HelloMessage hello, Action onSample, Action<TimeSpan> onRendered)
+    public DecoderRun(FrameQueue frames, AudioQueue audio, HelloMessage hello, Action onSample, Action<TimeSpan> onRendered)
     {
         _frames = frames;
+        _audio = audio;
+        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline());
         _onSample = onSample;
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
@@ -41,6 +46,14 @@ internal sealed class DecoderRun : IDisposable
             BufferTime = TimeSpan.Zero,
             CanSeek = false,
         };
+        if (hello.Audio is { } sound)
+        {
+            var aac = AudioEncodingProperties.CreateAacAdts(
+                (uint)sound.SampleRate, (uint)sound.Channels, (uint)sound.Bitrate);
+            stream.AddStreamDescriptor(new AudioStreamDescriptor(aac));
+            _audioDuration = TimeSpan.FromSeconds((double)AudioFormat.SamplesPerFrame / sound.SampleRate);
+        }
+
         stream.Starting += (_, args) => args.Request.SetActualStartPosition(TimeSpan.Zero);
         stream.SampleRequested += OnSampleRequested;
         stream.SampleRendered += (_, args) => _onRendered(args.SampleLag);
@@ -84,7 +97,9 @@ internal sealed class DecoderRun : IDisposable
         var deferral = request.GetDeferral();
         try
         {
-            request.Sample = await NextSampleAsync();
+            request.Sample = request.StreamDescriptor is AudioStreamDescriptor
+                ? await NextAudioAsync()
+                : await NextSampleAsync();
         }
         catch (OperationCanceledException)
         {
@@ -99,6 +114,26 @@ internal sealed class DecoderRun : IDisposable
         {
             deferral.Complete();
         }
+    }
+
+    private async Task<MediaStreamSample?> NextAudioAsync()
+    {
+        while (await _audio.Reader.WaitToReadAsync(_stop.Token))
+        {
+            _stop.Token.ThrowIfCancellationRequested();
+            if (!_audio.Reader.TryRead(out var frame) ||
+                !_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp))
+            {
+                continue;
+            }
+
+            var sample = MediaStreamSample.CreateFromBuffer(frame.Data.ToArray().AsBuffer(), timestamp);
+            sample.Duration = _audioDuration;
+            sample.KeyFrame = true;
+            return sample;
+        }
+
+        return null;
     }
 
     // null = the queue is complete, which ends the stream.
