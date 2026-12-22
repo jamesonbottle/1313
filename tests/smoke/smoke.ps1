@@ -92,6 +92,11 @@ try {
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+[DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr w, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr w, System.Text.StringBuilder name, int max);
+[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
+public struct POINT { public int X, Y; }
 public struct RECT { public int Left, Top, Right, Bottom; }
 '@
     $app.Refresh()
@@ -104,25 +109,50 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     if ($rect.Bottom -gt [Math]::Floor($rect.Right * 640 / 288) + 1) { throw 'Window is too tall for the video' }
 
     # Real mouse drags of the border: they must stop at the limit and leave the other dimension alone.
+    # The window is kept on top and away from the screen's corner, and the press is made only once Windows
+    # confirms that the point is that border of this window.
     function Get-Rect {
         $r = [Smoke.User32+RECT]::new()
         [Smoke.User32]::GetWindowRect($window, [ref]$r) | Out-Null
         $r
     }
 
-    function Invoke-Drag([string]$Name, [int]$Width, [int]$Height, [scriptblock]$From, [scriptblock]$To) {
-        [Smoke.User32]::SetWindowPos($window, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x0004) | Out-Null
+    function Assert-Border([string]$Name, [int]$X, [int]$Y, [int]$HitCode) {
+        $point = [Smoke.User32+POINT]::new()
+        $point.X = $X
+        $point.Y = $Y
+        $under = [Smoke.User32]::GetAncestor([Smoke.User32]::WindowFromPoint($point), 2)
+        if ($under -ne $window) {
+            $class = [Text.StringBuilder]::new(256)
+            [Smoke.User32]::GetClassName($under, $class, 256) | Out-Null
+            throw "$Name drag: ($X, $Y) is covered by a '$class' window"
+        }
+        $hit = [Smoke.User32]::SendMessage($window, 0x0084, [IntPtr]::Zero, [IntPtr](($Y -shl 16) -bor $X))
+        if ([int]$hit -ne $HitCode) { throw "$Name drag: ($X, $Y) hit-tests as $hit, not $HitCode" }
+    }
+
+    # Grip = which border is pressed; MoveX and MoveY = how far the mouse travels with the button down.
+    function Invoke-Drag([string]$Name, [int]$Width, [int]$Height, [string]$Grip, [int]$MoveX, [int]$MoveY) {
+        $topmost = [IntPtr](-1)
+        if (-not [Smoke.User32]::SetWindowPos($window, $topmost, 200, 20, $Width, $Height, 0)) { throw 'Resize failed' }
         [Smoke.User32]::SetForegroundWindow($window) | Out-Null
         Start-Sleep -Seconds 1
         $before = Get-Rect
-        $x, $y = & $From $before
-        $toX, $toY = & $To $before
+        $midX = [int](($before.Left + $before.Right) / 2)
+        $midY = [int](($before.Top + $before.Bottom) / 2)
+        # Hit codes: HTRIGHT, HTBOTTOM, HTBOTTOMRIGHT.
+        $x, $y, $code = switch ($Grip) {
+            'Right' { ($before.Right - 4), $midY, 11 }
+            'Bottom' { $midX, ($before.Bottom - 4), 15 }
+            'BottomRight' { ($before.Right - 4), ($before.Bottom - 4), 17 }
+        }
         [Smoke.User32]::SetCursorPos($x, $y) | Out-Null
         Start-Sleep -Milliseconds 300
+        Assert-Border $Name $x $y $code
         [Smoke.User32]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
         foreach ($step in 1..20) {
             Start-Sleep -Milliseconds 30
-            [Smoke.User32]::SetCursorPos($x + ($toX - $x) * $step / 20, $y + ($toY - $y) * $step / 20) | Out-Null
+            [Smoke.User32]::SetCursorPos($x + $MoveX * $step / 20, $y + $MoveY * $step / 20) | Out-Null
         }
         Start-Sleep -Milliseconds 300
         [Smoke.User32]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
@@ -139,11 +169,11 @@ public struct RECT { public int Left, Top, Right, Bottom; }
         $result
     }
 
-    $r = Invoke-Drag 'Right edge' 600 500 { param($b) ($b.Right - 4), (($b.Top + $b.Bottom) / 2) } { param($b) ($b.Left + 40), (($b.Top + $b.Bottom) / 2) }
+    $r = Invoke-Drag 'Right edge' 600 500 'Right' -560 0
     if ($r.Width -ge $r.WasWidth -or $r.Height -ne $r.WasHeight) { throw 'Right edge drag must only narrow, and stop' }
-    $r = Invoke-Drag 'Corner' 600 500 { param($b) ($b.Right - 4), ($b.Bottom - 4) } { param($b) ($b.Left + 40), ($b.Bottom - 4) }
+    $r = Invoke-Drag 'Corner' 600 500 'BottomRight' -560 0
     if ($r.Width -ge $r.WasWidth -or $r.Height -ne $r.WasHeight) { throw 'Sideways corner drag must only narrow, and stop' }
-    $r = Invoke-Drag 'Bottom edge' 250 400 { param($b) (($b.Left + $b.Right) / 2), ($b.Bottom - 4) } { param($b) (($b.Left + $b.Right) / 2), 740 }
+    $r = Invoke-Drag 'Bottom edge' 250 400 'Bottom' 0 300
     if ($r.Height -le $r.WasHeight -or $r.Width -ne $r.WasWidth) { throw 'Bottom edge drag must only grow taller, and stop' }
 
     Send-Frame 6 ([byte[]]@())
