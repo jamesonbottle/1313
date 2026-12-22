@@ -5,19 +5,20 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M3 works on devices; M4 rewritten: CI smoke test connects a fake phone, clicks Allow and expects video to play; M5 to M8 code written
-- Untested - M4 with a real phone; latency; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M4 to M8 on devices
+- State - M1 to M8 done; all features work on devices (user check 2026-12-22)
+- Untested - nothing known; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - M9 FPS and bitrate controls
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
-- [x] M4 Playback - rewritten 2026-12-22 (VideoPlayback, DecoderRun, DecoderGate, RestartBudget); CI smoke test green (run 50915694121); real phone screen not yet seen on the PC
-- [ ] M5 Polish - rewritten 2026-12-22 (Outbox: keyframe requests, control frames, Bye; Fullscreen); Stop button wiring kept; tick after a device check
-- [ ] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; tick after a device check (phone side: 1414 M6)
-- [ ] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; tick after a device check
-- [ ] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); tick after a device check
-- [ ] M9 Codec selection - not started; plan: phone lists its hardware H.264 and HEVC encoders and the user or a default picks one (example name `c2.qti.hevc.encoder`); PC lists its hardware decoders and picks one or lets Media Foundation choose; codec and decoder choice agreed in Hello and Accept (PROTOCOL.md change, edit both repos together); first step is the platform check below, log the result under Decisions
-  - Platform check first (PC) - does MediaStreamSource/MediaPlayer already pick the hardware decoder by itself; can MFTEnumEx (MFT_ENUM_FLAG_HARDWARE, MFMediaType_Video, H.264 and HEVC) list decoders per vendor (NVIDIA, Intel Quick Sync, AMD); can a specific one be forced, or is automatic choice the only public way; HEVC needs the Windows HEVC Video Extensions - check it is present. NVENC, Quick Sync and AMF are encoder APIs; for the PC (a decoder) the matching parts are NVDEC, Quick Sync decode and AMD VCN via DXVA or D3D11 video decode, all reached through Media Foundation
+- [x] M4 Playback - rewritten 2026-12-22 (VideoPlayback, DecoderRun, DecoderGate, RestartBudget); CI smoke test green (run 50915694121); checked on devices
+- [x] M5 Polish - rewritten 2026-12-22 (Outbox: keyframe requests, control frames, Bye; Fullscreen); Stop button wiring kept; checked on devices
+- [x] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; checked on devices (phone side: 1414 M6)
+- [x] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; checked on devices
+- [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
+- [ ] M9 FPS and bitrate controls - not started; plan: the user picks fps and bitrate instead of the fixed 30 fps and size-derived 2-12 Mbit/s; the stats panel confirms the result; phone side is 1414 M9
+  - Decide first - which side owns the controls (phone, PC or both), the choices offered, whether they change mid-stream or only before a session, whether they persist
+  - Platform check first (PC) - does MediaStreamSource take a new fps mid-stream; PROTOCOL.md fixes fps for the session and unknown frame types close the socket, so PC-side or live fps control needs a protocol change (edit both repos together)
 
 ## Rules
 
@@ -72,7 +73,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Encryption toggle - PC-owned switch, on at every start and never persisted, advertised as DNS-SD TXT `tls` via the same DnsServiceRegister call - phone-side switch (listener must know the mode before the first byte); sniffing the first byte (custom stream wrapper)
 - Plaintext link - same frames on a plain NetworkStream, no SslStream - a separate plaintext protocol
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
-- Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use: M9)
+- Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use)
 - Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
