@@ -21,12 +21,12 @@ public sealed class ReceiverSession
     {
         _stream = stream;
         _certSha256 = certSha256;
-        Frames = new FrameQueue();
         _outbox = new Outbox(stream, _stop.Cancel);
-        Frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
+        Frames = NewFrameQueue(FrameQueue.DefaultCapacity);
     }
 
-    public FrameQueue Frames { get; }
+    // Replaced once, on a Hello with audio, before ConsentRequested.
+    public FrameQueue Frames { get; private set; }
 
     // Stays empty when Hello announced no audio.
     public AudioQueue Audio { get; } = new();
@@ -107,6 +107,13 @@ public sealed class ReceiverSession
         }
     }
 
+    private FrameQueue NewFrameQueue(int capacity)
+    {
+        var frames = new FrameQueue(capacity);
+        frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
+        return frames;
+    }
+
     private async Task RunCoreAsync(CancellationToken ct)
     {
         var hello = await ReadHelloAsync(ct);
@@ -116,6 +123,11 @@ public sealed class ReceiverSession
         }
 
         Hello = hello;
+        if (hello.Audio is not null)
+        {
+            Frames = NewFrameQueue(FrameQueue.AudioCapacity);
+        }
+
         var code = _certSha256 is null ? null : PairingCode.Compute(_certSha256, hello.Nonce);
         var request = new ConsentRequest(hello.Name, code);
         var handler = ConsentRequested;

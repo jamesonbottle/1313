@@ -82,6 +82,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
 - AAC framing - ADTS with AudioEncodingProperties.CreateAacAdts (header carries the config) - raw AAC with a separate codec config frame
 - A/V sync - one PlaybackTimeline maps both ptsUs to the PC clock, follows the least delayed sample, 80 ms margin - arrival-time stamps per stream (drift apart); phone ptsUs as is (drifts from the PC clock)
+- Video waits for audio - DecoderRun holds a frame until audio of its ptsUs has arrived (gives up after 500 ms of silence); FrameQueue 64 with audio - timestamps alone (audio arrives later than video and played behind it)
 - Audio backlog - AudioQueue drops the oldest - waiting like video (adds delay; AAC frames stand alone)
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
@@ -136,7 +137,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() drains queued control frames, then sends Bye; RequestKeyframe() for decode errors; all writes go through Outbox; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
 - Playback/DecoderGate.cs - per decoder run: refuses video and audio before the first IDR; strictly increasing timestamps per stream; keyframe flag; uses PlaybackTimeline when given one
 - Playback/PlaybackTimeline.cs - ptsUs → local time, shared by audio and video
-- Playback/AudioQueue.cs - bounded Channel of AudioSample, drops the oldest; counter Received
+- Playback/AudioQueue.cs - bounded Channel of AudioSample, drops the oldest; counter Received; WaitForAsync tells video when audio of a moment has arrived
 - Playback/RestartBudget.cs - at most 3 decoder restarts in any 10 s
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
 - Stats/StatsSample.cs - cumulative counters of a session at one moment
@@ -172,7 +173,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - StatsReportTests.cs - rates, totals, unreported values
 - DecoderGateTests.cs - IDR gate, timestamps
 - PlaybackTimelineTests.cs - jitter, early arrival, stall, equal stamps for audio and video
-- AudioTests.cs - Hello `audio`, payload split, queue drop
+- AudioTests.cs - Hello `audio`, payload split, queue drop, video waiting for audio
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release
 - WheelAccumulatorTests.cs - fractions, direction change

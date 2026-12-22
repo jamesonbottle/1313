@@ -56,4 +56,34 @@ public class AudioTests
         Assert.True(queue.Reader.TryRead(out var first));
         Assert.Equal(1, first.PtsUs);
     }
+
+    private static AudioSample At(long ptsUs) => new(ptsUs, new byte[] { 1 });
+
+    [Fact]
+    public async Task VideoWaits_UntilAudioOfItsMomentArrives()
+    {
+        var queue = new AudioQueue();
+        queue.Offer(At(1_000));
+        var wait = queue.WaitForAsync(2_000, TestContext.Current.CancellationToken);
+        Assert.False(wait.IsCompleted);
+
+        queue.Offer(At(2_000));
+        await wait;
+    }
+
+    [Fact]
+    public async Task SilentAudio_StopsHoldingVideo_UntilItReturns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var queue = new AudioQueue();
+
+        await queue.WaitForAsync(1_000, ct); // gives up after Patience
+        Assert.True(queue.WaitForAsync(2_000, ct).IsCompleted);
+
+        queue.Offer(At(2_000));
+        var wait = queue.WaitForAsync(3_000, ct);
+        Assert.False(wait.IsCompleted);
+        queue.Complete();
+        await wait;
+    }
 }

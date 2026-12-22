@@ -19,6 +19,7 @@ internal sealed class DecoderRun : IDisposable
     private readonly AudioQueue _audio;
     private readonly DecoderGate _gate;
     private readonly TimeSpan _audioDuration;
+    private readonly bool _hasAudio;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _stop = new();
     private readonly TimeSpan _frameDuration;
@@ -29,6 +30,7 @@ internal sealed class DecoderRun : IDisposable
     {
         _frames = frames;
         _audio = audio;
+        _hasAudio = hello.Audio is not null;
         _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline());
         _onSample = onSample;
         _onRendered = onRendered;
@@ -142,8 +144,18 @@ internal sealed class DecoderRun : IDisposable
         while (await _frames.Reader.WaitToReadAsync(_stop.Token))
         {
             _stop.Token.ThrowIfCancellationRequested();
-            if (!_frames.Reader.TryRead(out var frame) ||
-                !_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp, out var keyframe))
+            if (!_frames.Reader.TryRead(out var frame))
+            {
+                continue;
+            }
+
+            // Held back until the sound of the same moment is here, so the two play together.
+            if (_hasAudio)
+            {
+                await _audio.WaitForAsync(frame.PtsUs, _stop.Token);
+            }
+
+            if (!_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp, out var keyframe))
             {
                 continue;
             }

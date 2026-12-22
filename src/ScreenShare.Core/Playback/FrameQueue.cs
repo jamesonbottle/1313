@@ -7,6 +7,9 @@ namespace ScreenShare.Core.Playback;
 public sealed class FrameQueue
 {
     public const int DefaultCapacity = 16;
+
+    // With audio, frames wait here for it: room for AudioQueue.Patience at 120 fps.
+    public const int AudioCapacity = 64;
     private const int IdrNalType = 5;
 
     private readonly Channel<VideoSample> _channel;
