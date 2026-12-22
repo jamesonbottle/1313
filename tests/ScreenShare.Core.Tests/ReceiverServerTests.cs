@@ -186,6 +186,37 @@ public class ReceiverServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Stop_SendsQueuedInput_BeforeBye()
+    {
+        var (phone, session, request) = await PhoneAskingForConsentAsync(input: true);
+        using var _ = phone;
+        request.Allow();
+        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
+
+        Assert.True(session.Session.SendInput(new PointerMessage(PointerAction.Up, 1, 2)));
+        session.Session.Stop();
+
+        var pointer = await phone.ReadAsync();
+        Assert.Equal(FrameType.Pointer, pointer.Type);
+        Assert.Equal(new byte[] { 2, 0, 1, 0, 2 }, pointer.Payload);
+        Assert.Equal(FrameType.Bye, (await phone.ReadAsync()).Type);
+        Assert.Null(await session.Ended.Task.WaitAsync(Timeout, Ct));
+    }
+
+    [Fact]
+    public async Task RequestKeyframe_ReachesPhone_AfterAccept()
+    {
+        var (phone, session, request) = await PhoneAskingForConsentAsync();
+        using var _ = phone;
+        request.Allow();
+        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
+
+        session.Session.RequestKeyframe();
+
+        Assert.Equal(FrameType.RequestKeyframe, (await phone.ReadAsync()).Type);
+    }
+
+    [Fact]
     public async Task SendInput_ReachesPhone_InOrder_WhenHelloAllowsInput()
     {
         var (phone, session, request) = await PhoneAskingForConsentAsync(input: true);

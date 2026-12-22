@@ -3,7 +3,8 @@ using System.Text.Json;
 
 namespace ScreenShare.Core.Protocol;
 
-public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce)
+public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null,
+    VideoCodec Video = VideoCodec.H264)
 {
     public const int ProtoVersion = 1;
     public const int NonceSize = 16;
@@ -58,7 +59,7 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 };
             }
 
-            return new HelloMessage(name, width, height, fps, input, ReadNonce(root));
+            return new HelloMessage(name, width, height, fps, input, ReadNonce(root), ReadAudio(root), ReadVideoCodec(root));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
@@ -79,6 +80,21 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             writer.WriteNumber("fps", Fps);
             writer.WriteBoolean("input", Input);
             writer.WriteString("nonce", Convert.ToHexStringLower(Nonce));
+            if (Video == VideoCodec.H265)
+            {
+                writer.WriteString("videoCodec", "h265");
+            }
+
+            if (Audio is { } audio)
+            {
+                writer.WriteStartObject("audio");
+                writer.WriteNumber("sampleRate", audio.SampleRate);
+                writer.WriteNumber("channels", audio.Channels);
+                writer.WriteNumber("bitrate", audio.Bitrate);
+                writer.WriteString("codec", audio.CodecName);
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -107,6 +123,60 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
         }
 
         return element.GetString()!;
+    }
+
+    // Absent = H.264.
+    private static VideoCodec ReadVideoCodec(JsonElement root)
+    {
+        if (!root.TryGetProperty("videoCodec", out _))
+        {
+            return VideoCodec.H264;
+        }
+
+        return ReadString(root, "videoCodec") switch
+        {
+            "h264" => VideoCodec.H264,
+            "h265" => VideoCodec.H265,
+            _ => throw Invalid("Hello video codec is not supported."),
+        };
+    }
+
+    // Absent = no audio.
+    private static AudioFormat? ReadAudio(JsonElement root)
+    {
+        if (!root.TryGetProperty("audio", out var audio))
+        {
+            return null;
+        }
+
+        if (audio.ValueKind != JsonValueKind.Object)
+        {
+            throw Invalid("Hello field 'audio' must be an object.");
+        }
+
+        var sampleRate = ReadInt(audio, "sampleRate");
+        var channels = ReadInt(audio, "channels");
+        var bitrate = ReadInt(audio, "bitrate");
+        if (sampleRate is not (44100 or 48000)
+            || channels is < 1 or > 2
+            || bitrate is < AudioFormat.MinBitrate or > AudioFormat.MaxBitrate)
+        {
+            throw Invalid("Hello audio format is out of range.");
+        }
+
+        // Absent = AAC.
+        var codec = AudioCodec.Aac;
+        if (audio.TryGetProperty("codec", out _))
+        {
+            codec = ReadString(audio, "codec") switch
+            {
+                "aac" => AudioCodec.Aac,
+                "opus" when sampleRate == 48000 => AudioCodec.Opus,
+                _ => throw Invalid("Hello audio codec is not supported."),
+            };
+        }
+
+        return new AudioFormat(sampleRate, channels, bitrate, codec);
     }
 
     private static byte[] ReadNonce(JsonElement root)

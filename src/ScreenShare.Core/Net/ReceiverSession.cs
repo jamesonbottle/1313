@@ -1,10 +1,9 @@
-using System.Threading.Channels;
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
 
 namespace ScreenShare.Core.Net;
 
-// One phone connection: Hello, consent, Accept or Reject, then Video until Bye or close.
+// One phone connection: Hello, consent, Accept or Reject, then Video and Audio until Bye or close.
 // Attach ConsentRequested and Ended before RunAsync starts. Events fire on thread-pool threads.
 public sealed class ReceiverSession
 {
@@ -12,36 +11,46 @@ public sealed class ReceiverSession
     private static readonly TimeSpan ByeTimeout = TimeSpan.FromSeconds(1);
 
     private readonly Stream _stream;
-    private readonly byte[] _certSha256;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly byte[]? _certSha256;
     private readonly CancellationTokenSource _stop = new();
-    private readonly Channel<InputMessage> _input =
-        Channel.CreateUnbounded<InputMessage>(new UnboundedChannelOptions { SingleReader = true });
-    private Task _inputPump = Task.CompletedTask;
-    private bool _keyframeRequestPending;
+    private readonly Outbox _outbox;
     private int _started;
 
-    public ReceiverSession(Stream stream, byte[] certSha256)
+    // certSha256 null = plaintext link: no pairing code, no input control.
+    public ReceiverSession(Stream stream, byte[]? certSha256)
     {
         _stream = stream;
         _certSha256 = certSha256;
-        Frames = new FrameQueue();
-
-        // Raised inside Offer on the read loop; the loop sends the frame once Offer returns.
-        Frames.KeyframeRequested += () => _keyframeRequestPending = true;
+        _outbox = new Outbox(stream, _stop.Cancel);
+        Frames = NewFrameQueue(FrameQueue.DefaultCapacity, VideoCodec.H264);
     }
 
-    public FrameQueue Frames { get; }
+    // Replaced once, on a Hello with audio or H.265, before ConsentRequested.
+    public FrameQueue Frames { get; private set; }
+
+    // Stays empty when Hello announced no audio.
+    public AudioQueue Audio { get; } = new();
 
     public HelloMessage? Hello { get; private set; }
 
     public bool Accepted { get; private set; }
 
-    // Control frames may be sent only after Accept, and only if the phone allowed control.
-    public bool InputAllowed => Accepted && Hello is { Input: true };
+    public bool Encrypted => _certSha256 is not null;
+
+    // Control frames may be sent only after Accept, over TLS, and only if the phone allowed control.
+    public bool InputAllowed => Accepted && Encrypted && Hello is { Input: true };
 
     // Queues a control frame; frames go out in the order queued. false = refused or session over.
-    public bool SendInput(InputMessage message) => InputAllowed && _input.Writer.TryWrite(message);
+    public bool SendInput(InputMessage message) => InputAllowed && _outbox.Post(message.Type, message.ToPayload());
+
+    // Asks the phone for an IDR (after a decode error). No-op unless accepted.
+    public void RequestKeyframe()
+    {
+        if (Accepted)
+        {
+            _outbox.Post(FrameType.RequestKeyframe);
+        }
+    }
 
     // Raised once, after Hello. With no subscriber the phone is rejected.
     public event Action<ConsentRequest>? ConsentRequested;
@@ -76,14 +85,15 @@ public sealed class ReceiverSession
         }
         finally
         {
-            if (Accepted && error is null && ct.IsCancellationRequested)
-            {
-                await TrySayByeAsync();
-            }
+            // A failed write stops the session; report it as the reason.
+            error ??= _outbox.Error;
 
-            _input.Writer.TryComplete();
-            await _inputPump;
+            // Queued frames (a final pointer Up, a Reject) go out first, Bye last; a dead link gets nothing.
+            var bye = Accepted && error is null && ct.IsCancellationRequested;
+            await _outbox.CloseAsync(bye ? FrameType.Bye : null, error is null ? ByeTimeout : TimeSpan.Zero);
+
             Frames.Complete();
+            Audio.Complete();
             try
             {
                 await _stream.DisposeAsync();
@@ -97,6 +107,13 @@ public sealed class ReceiverSession
         }
     }
 
+    private FrameQueue NewFrameQueue(int capacity, VideoCodec codec)
+    {
+        var frames = new FrameQueue(capacity, codec);
+        frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
+        return frames;
+    }
+
     private async Task RunCoreAsync(CancellationToken ct)
     {
         var hello = await ReadHelloAsync(ct);
@@ -106,7 +123,14 @@ public sealed class ReceiverSession
         }
 
         Hello = hello;
-        var request = new ConsentRequest(hello.Name, PairingCode.Compute(_certSha256, hello.Nonce));
+        if (hello.Audio is not null || hello.Video != VideoCodec.H264)
+        {
+            var capacity = hello.Audio is null ? FrameQueue.DefaultCapacity : FrameQueue.AudioCapacity;
+            Frames = NewFrameQueue(capacity, hello.Video);
+        }
+
+        var code = _certSha256 is null ? null : PairingCode.Compute(_certSha256, hello.Nonce);
+        var request = new ConsentRequest(hello.Name, code);
         var handler = ConsentRequested;
         if (handler is null)
         {
@@ -134,13 +158,13 @@ public sealed class ReceiverSession
 
         if (!await request.Decision)
         {
-            await SendAsync(FrameType.Reject, ReadOnlyMemory<byte>.Empty, ct);
+            _outbox.Post(FrameType.Reject);
             return;
         }
 
-        await SendAsync(FrameType.Accept, ReadOnlyMemory<byte>.Empty, ct);
+        // Posted before Accepted is set, so no control frame can overtake it.
+        _outbox.Post(FrameType.Accept);
         Accepted = true;
-        _inputPump = PumpInputAsync(ct);
         await ReceiveLoopAsync(read, ct);
     }
 
@@ -185,12 +209,9 @@ public sealed class ReceiverSession
             {
                 case FrameType.Video:
                     Frames.Offer(VideoSample.Parse(frame.Value.Payload));
-                    if (_keyframeRequestPending)
-                    {
-                        _keyframeRequestPending = false;
-                        await SendAsync(FrameType.RequestKeyframe, ReadOnlyMemory<byte>.Empty, ct);
-                    }
-
+                    break;
+                case FrameType.Audio when Hello?.Audio is { } audio:
+                    Audio.Offer(AudioSample.Parse(frame.Value.Payload, audio.Codec));
                     break;
                 case FrameType.Bye:
                     return;
@@ -199,49 +220,6 @@ public sealed class ReceiverSession
             }
 
             read = FrameCodec.ReadAsync(_stream, ct).AsTask();
-        }
-    }
-
-    // Sends queued control frames in order. Never throws: a broken link also ends the read loop.
-    private async Task PumpInputAsync(CancellationToken ct)
-    {
-        try
-        {
-            await foreach (var message in _input.Reader.ReadAllAsync(ct))
-            {
-                await SendAsync(message.Type, message.ToPayload(), ct);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
-        {
-            // Session ended or the phone left.
-        }
-    }
-
-    // All writes go through here: SslStream allows one writer at a time.
-    private async Task SendAsync(FrameType type, ReadOnlyMemory<byte> payload, CancellationToken ct)
-    {
-        await _writeLock.WaitAsync(ct);
-        try
-        {
-            await FrameCodec.WriteAsync(_stream, type, payload, ct);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
-    private async Task TrySayByeAsync()
-    {
-        try
-        {
-            using var timeout = new CancellationTokenSource(ByeTimeout);
-            await SendAsync(FrameType.Bye, ReadOnlyMemory<byte>.Empty, timeout.Token);
-        }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
-        {
-            // The phone is already gone.
         }
     }
 }

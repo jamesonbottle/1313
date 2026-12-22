@@ -18,6 +18,19 @@ public class FrameQueueTests
 
     private static VideoSample Sample(long pts, byte[] accessUnit) => new(pts, accessUnit);
 
+    [Fact]
+    public void DepthCountsWaitingFrames()
+    {
+        var queue = new FrameQueue(4);
+        queue.Offer(Sample(0, Idr));
+        queue.Offer(Sample(1, Delta));
+        Assert.Equal(2, queue.Depth);
+        Assert.Equal(4, queue.Capacity);
+
+        queue.Reader.TryRead(out _);
+        Assert.Equal(1, queue.Depth);
+    }
+
     private static long[] Drain(FrameQueue queue)
     {
         var pts = new List<long>();
@@ -121,6 +134,31 @@ public class FrameQueueTests
 
         Assert.Equal(0L, (await queue.Reader.ReadAsync(TestContext.Current.CancellationToken)).PtsUs);
         await queue.Reader.Completion.WaitAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData(16, true)]
+    [InlineData(19, true)]
+    [InlineData(20, true)]
+    [InlineData(21, true)]
+    [InlineData(1, false)]
+    [InlineData(32, false)]
+    public void H265_OnlyIrapPicturesAreKeyframes(int nalType, bool expected)
+    {
+        byte[] unit = [0, 0, 0, 1, (byte)(nalType << 1), 1, 9];
+
+        Assert.Equal(expected, FrameQueue.ContainsKeyframe(unit, VideoCodec.H265));
+    }
+
+    [Fact]
+    public void H265Queue_StartsOnAnH265Keyframe()
+    {
+        var queue = new FrameQueue(codec: VideoCodec.H265);
+
+        queue.Offer(Sample(0, Idr)); // H.264 bytes: not an H.265 keyframe
+        queue.Offer(Sample(1, [0, 0, 1, 19 << 1, 1, 9]));
+
+        Assert.Equal(new long[] { 1L }, Drain(queue));
     }
 
     [Fact]

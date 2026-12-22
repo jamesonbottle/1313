@@ -142,7 +142,7 @@ public class FrameCodecTests
     [Theory]
     [InlineData((byte)0x00)]
     [InlineData((byte)0x0A)]
-    [InlineData((byte)0x10)]
+    [InlineData((byte)0x11)]
     [InlineData((byte)0xFF)]
     public async Task Read_UnknownOrReservedType_Throws(byte type)
     {
@@ -157,6 +157,6 @@ public class FrameCodecTests
         using var stream = new MemoryStream();
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => FrameCodec.WriteAsync(stream, (FrameType)0x10, ReadOnlyMemory<byte>.Empty, Ct).AsTask());
+            () => FrameCodec.WriteAsync(stream, (FrameType)0x11, ReadOnlyMemory<byte>.Empty, Ct).AsTask());
     }
 }

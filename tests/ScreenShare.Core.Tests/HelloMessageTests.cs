@@ -169,6 +169,30 @@ public class HelloMessageTests
     }
 
     [Fact]
+    public void Parse_VideoCodecAbsent_MeansH264()
+    {
+        Assert.Equal(VideoCodec.H264, HelloMessage.Parse(WithField("videoCodec", null)).Video);
+    }
+
+    [Fact]
+    public void Serialize_H265_RoundTrips()
+    {
+        var original = new HelloMessage(
+            "P", 288, 640, 30, false, Convert.FromHexString(NonceHex), Video: VideoCodec.H265);
+
+        Assert.Equal(VideoCodec.H265, HelloMessage.Parse(original.Serialize()).Video);
+    }
+
+    [Theory]
+    [InlineData("\"vp9\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    public void Parse_RejectsUnknownVideoCodec(string rawJson)
+    {
+        Assert.Throws<InvalidDataException>(() => HelloMessage.Parse(WithField("videoCodec", rawJson)));
+    }
+
+    [Fact]
     public void Parse_RejectsNameOf65Characters()
     {
         Assert.Throws<InvalidDataException>(

@@ -2,9 +2,10 @@
 
 Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same session.
 
-- Roles - PC listens and advertises; phone connects and sends video
-- Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; TXT `tls` = `1` or `0`
-- Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only per Encryption toggle
+- Roles - PC listens and advertises; phone connects and sends video and audio
+- Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; no TXT keys
+- Reachability - the phone lists a PC only while its port accepts TCP; the PC ignores a connection closed without data
+- Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only when the phone user turns encryption off
 - Frame - `type u8 | length u32 big-endian | payload`; payload over 8 MiB, unknown or reserved type = protocol error, close socket
 
 ## Frame types
@@ -14,13 +15,14 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 | 01 | Hello | phone → PC | UTF-8 JSON |
 | 02 | Accept | PC → phone | empty |
 | 03 | Reject | PC → phone | empty |
-| 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 access unit |
+| 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 or H.265 access unit |
 | 05 | RequestKeyframe | PC → phone | empty |
 | 06 | Bye | either | empty |
 | 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
 | 08 | Scroll | PC → phone | `x u16 BE` + `y u16 BE` + `dy i16 BE` |
 | 09 | Nav | PC → phone | `action u8` |
-| 10-1F | reserved | - | audio, later |
+| 10 | Audio | phone → PC | `ptsUs i64 BE` + one AAC frame with ADTS header, or one Opus packet |
+| 0A-0F, 11-1F | reserved | - | - |
 
 ## Hello JSON
 
@@ -28,15 +30,16 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - name - phone display name shown in the consent dialog
 - width, height, fps - fixed for the whole session
 - Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
-- input - optional, absent = false; true only when the phone user allowed PC control, the input service is running and the link is TLS
+- input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
+- audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2; codec `"aac"` or `"opus"`, absent = `"aac"`, opus only at 48000; anything else = protocol error
+- videoCodec - optional, absent = `"h264"`; `"h264"` or `"h265"`; anything else = protocol error; fixed for the session
 - nonce - 16 random bytes from the phone, hex encoded
 
-## Encryption toggle
+## Encryption
 
-- Owner - PC; switch only while no session runs; on at every app start, never persisted; PC restarts listener and DNS-SD registration on change
-- Advertise - TXT `tls=0` when off, `tls=1` when on; absent or any other value = on
-- Plaintext - same frames directly on TCP, no TLS; phone connects this way only when TXT says `0` and the phone user confirmed
-- Manual host:port - dev fallback has no TXT; phone has its own Encrypted switch, default on
+- Owner - phone; its Encryption switch, on at every app start, never persisted
+- Detection - one listener; PC peeks the first byte: `0x16` (TLS handshake) = TLS, `0x01` (Hello frame) = plaintext, anything else = close
+- Plaintext - same frames directly on TCP, no TLS; phone connects this way only after its user confirmed
 - No pairing code - there is no cert to bind to; PC consent shows an unencrypted warning instead
 - Input control - off in plaintext; phone sends `input` false, PC never sends 07-09
 - Risk - anyone on the LAN can watch the stream or pose as the PC
@@ -55,31 +58,42 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 1. Phone finds PC, connects (TLS, or plaintext after the phone user confirms), sends Hello
 2. Both screens show the pairing code, or an unencrypted warning in plaintext; PC user taps Allow or Deny
 3. PC sends Accept or Reject; Reject is followed by socket close
-4. Phone starts capture, sends Video frames
+4. Phone starts capture, sends Video frames, and Audio frames if Hello had `audio` (Audio without it = protocol error)
 5. Either side sends Bye or closes the socket to end
 6. PC sends RequestKeyframe after dropped frames or decode errors
 
 ## Video format
 
-- Codec - H.264, Annex B byte stream, one access unit per Video frame
+- Codec - H.264, or H.265 when Hello `videoCodec` says so; Annex B byte stream, one access unit per Video frame
+- H.265 without a decoder - PC sends Reject, no consent dialog, and tells its user why
 - Payload - 8-byte ptsUs, then at least 1 byte of access unit; shorter = protocol error
-- Parameter sets - SPS and PPS prepended to every IDR frame
+- Parameter sets - prepended to every keyframe: SPS and PPS (H.264); VPS, SPS and PPS (H.265)
+- Keyframe - H.264 NAL type 5 (IDR); H.265 NAL types 16 to 21 (IRAP)
 - Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
-- Timestamps - ptsUs = microseconds since the first frame, monotonic
+- Timestamps - ptsUs = microseconds since capture start, monotonic; same clock and zero as audio
+
+## Audio format
+
+- AAC - AAC-LC, one ADTS frame (1024 samples) per Audio frame; the ADTS header is the codec config, no separate config frame
+- Opus - one bare packet of 20 ms (960 samples) per Audio frame; no container, no OpusHead
+- Payload - 8-byte ptsUs, then the ADTS frame (more than 7 bytes) or the Opus packet (at least 1 byte); shorter, or AAC without the ADTS syncword = protocol error
+- Timestamps - ptsUs = capture time, on the same clock and zero as video; monotonic
+- Order - the phone writes waiting audio before waiting video; under load it drops the oldest audio
 
 ## Input control
 
 - When - only after Accept, over TLS, and only if Hello `input` was true; otherwise the phone ignores 07-09
-- Coordinates - u16 normalized over the video frame, 0 = left or top, 65535 = right or bottom; phone scales to display pixels
+- Coordinates - u16 normalized over the video frame, 0 = left or top, 65535 = right or bottom; phone removes the black bars its picture has inside the frame (screen centred, shape kept), then scales to display pixels; a press on a bar is ignored
 - Pointer actions - 0 Down, 1 Move, 2 Up; one touch point; PC sends Up when the session or the pointer is lost
 - Scroll - swipe from (x, y) by dy; dy is a signed fraction of height on the same 65535 scale; dy > 0 = finger moves down; PC chooses the distance
 - Nav actions - 0 Back, 1 Home, 2 Recents
 - Mouse mapping - left button = Pointer, wheel = Scroll, right button = Back, middle button = Home, X1 button = Recents
-- Stop - phone user can turn control off any time; phone then drops 07-09 and does not end the session
+- Consent - PC user's Control toggle, off at every session start
+- Stop - turning the phone's accessibility service off ends control; the session goes on
 
 ## Not in v1
 
-- Audio, recording, internet relay
+- Microphone audio, recording, internet relay
 - Keyboard input, multi-touch, hover
 - Saved pairing, trusted devices
 - Resize or rotation renegotiation

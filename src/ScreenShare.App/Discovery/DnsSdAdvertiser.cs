@@ -2,14 +2,15 @@ using System.ComponentModel;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using ScreenShare.Core.Net;
 using Windows.Win32;
 using Windows.Win32.NetworkManagement.Dns;
 
 namespace ScreenShare.App.Discovery;
 
 // Advertises the receiver as _screenshare._tcp through the Windows DNS-SD API.
-// Calls must not overlap: register, unregister and dispose from one place.
-public sealed class DnsSdAdvertiser : IAsyncDisposable
+// Calls must not overlap: ReceiverHost serializes them.
+public sealed class DnsSdAdvertiser : IServiceAdvertiser
 {
     private const string ServiceType = "_screenshare._tcp.local";
     private const uint RequestPending = 9506; // DNS_REQUEST_PENDING
@@ -21,13 +22,13 @@ public sealed class DnsSdAdvertiser : IAsyncDisposable
     // PC name as it appears in the phone's list (one DNS label).
     public static string InstanceName { get; } = ToLabel(Dns.GetHostName());
 
-    // Replaces any earlier registration. `encrypted` becomes TXT tls=1 or tls=0.
-    public async Task RegisterAsync(int port, bool encrypted)
+    // Replaces any earlier registration.
+    public async Task RegisterAsync(int port)
     {
         await UnregisterAsync().ConfigureAwait(false);
 
         var registration = new Registration();
-        var completion = registration.Start(checked((ushort)port), encrypted);
+        var completion = registration.Start(checked((ushort)port));
         var status = await completion.WaitAsync(CompletionTimeout).ConfigureAwait(false);
         if (status != 0)
         {
@@ -53,8 +54,6 @@ public sealed class DnsSdAdvertiser : IAsyncDisposable
         registration.Free();
     }
 
-    public async ValueTask DisposeAsync() => await UnregisterAsync().ConfigureAwait(false);
-
     private static string ToLabel(string hostName)
     {
         var label = hostName.Split('.')[0];
@@ -69,21 +68,14 @@ public sealed class DnsSdAdvertiser : IAsyncDisposable
         private GCHandle _self;
         private TaskCompletionSource<uint> _completion = NewCompletion();
 
-        public Task<uint> Start(ushort port, bool encrypted)
+        public Task<uint> Start(ushort port)
         {
-            var key = "tls";
-            var value = encrypted ? "1" : "0";
             fixed (char* serviceName = $"{InstanceName}.{ServiceType}")
             fixed (char* hostName = $"{InstanceName}.local")
-            fixed (char* keyPointer = key)
-            fixed (char* valuePointer = value)
             {
-                var keys = stackalloc Windows.Win32.Foundation.PCWSTR[] { keyPointer };
-                var values = stackalloc Windows.Win32.Foundation.PCWSTR[] { valuePointer };
-
-                // Copies every string, so nothing has to stay pinned afterwards.
+                // Copies every string, so nothing has to stay pinned afterwards. No TXT record.
                 _instance = PInvoke.DnsServiceConstructInstance(
-                    serviceName, hostName, null, null, port, 0, 0, 1, keys, values);
+                    serviceName, hostName, null, null, port, 0, 0, 0, null, null);
             }
 
             if (_instance is null)

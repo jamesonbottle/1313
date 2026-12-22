@@ -4,7 +4,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="ScreenShare Receiver">
-    <Grid x:Name="Root">
+    <!-- Hidden: otherwise WinUI shows an "F11" tooltip over the whole window. -->
+    <Grid x:Name="Root" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="F11" Invoked="OnFullscreenKey" />
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeKey" />
@@ -29,9 +30,20 @@
                 Opacity="0.6"
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
         </StackPanel>
+        <!-- The text over the video takes no mouse input: clicks and the wheel go through to the player. -->
+        <StackPanel IsHitTestVisible="False" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <!-- Only on the waiting screen, never over the video. -->
+            <TextBlock x:Name="Decoder" Opacity="0.5" Text="{x:Bind ViewModel.Hevc, Mode=OneWay}" />
+            <!-- Always visible during an unencrypted session, also over the video. -->
+            <TextBlock
+                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                Text="Unencrypted"
+                Visibility="{x:Bind ViewModel.UnencryptedVisibility, Mode=OneWay}" />
+        </StackPanel>
         <!-- Stays visible over the video; also what the CI smoke test reads. -->
         <TextBlock
             x:Name="Badge"
+            IsHitTestVisible="False"
             Margin="8"
             HorizontalAlignment="Left"
             VerticalAlignment="Bottom"
@@ -40,10 +52,21 @@
         <!-- Live numbers to find where frames get lost; only while video plays. -->
         <TextBlock
             x:Name="Stats"
+            IsHitTestVisible="False"
             Margin="8"
+            TextAlignment="Right"
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
             Opacity="0.5"
+            Visibility="Collapsed" />
+        <Button
+            x:Name="RecordButton"
+            Margin="8,40,8,8"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Click="OnRecordClick"
+            Content="Record 15 s"
+            Opacity="0.6"
             Visibility="Collapsed" />
         <ToggleSwitch
             x:Name="ControlSwitch"
@@ -54,15 +77,6 @@
             OnContent="Control on"
             Opacity="0.8"
             Toggled="OnControlToggled"
-            Visibility="Collapsed" />
-        <Button
-            x:Name="RecordButton"
-            Margin="8"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Top"
-            Click="OnRecordClick"
-            Content="Record 15 s"
-            Opacity="0.6"
             Visibility="Collapsed" />
         <Button
             x:Name="StopButton"

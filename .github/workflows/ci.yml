@@ -35,6 +35,22 @@ jobs:
         timeout-minutes: 5
         run: ./tests/smoke/smoke.ps1
 
+      - name: Smoke test app with audio
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/smoke/smoke.ps1 -Audio
+
+      - name: Smoke test app with Opus audio
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/smoke/smoke.ps1 -Audio -Opus
+
+      # Plays the H.265 clip, or expects the refusal message when the runner has no HEVC decoder.
+      - name: Smoke test app with H.265
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/smoke/smoke.ps1 -Hevc
+
       - uses: actions/upload-artifact@v7
         with:
           name: screenshare-receiver-win-x64
