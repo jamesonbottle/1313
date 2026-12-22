@@ -69,7 +69,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 ## Input control
 
 - When - only after Accept, over TLS, and only if Hello `input` was true; otherwise the phone ignores 07-09
-- Coordinates - u16 normalized over the video frame, 0 = left or top, 65535 = right or bottom; phone scales to display pixels
+- Coordinates - u16 normalized over the video frame, 0 = left or top, 65535 = right or bottom; phone removes the black bars its picture has inside the frame (screen centred, shape kept), then scales to display pixels; a press on a bar is ignored
 - Pointer actions - 0 Down, 1 Move, 2 Up; one touch point; PC sends Up when the session or the pointer is lost
 - Scroll - swipe from (x, y) by dy; dy is a signed fraction of height on the same 65535 scale; dy > 0 = finger moves down; PC chooses the distance
 - Nav actions - 0 Back, 1 Home, 2 Recents

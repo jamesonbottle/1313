@@ -181,7 +181,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Chorded buttons - with one button held, another press or release arrives as PointerMoved; read button state, not event names
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
-- Rotation - phone letterboxes after rotation; mapping assumes the frame is the whole screen, so taps land wrong (v1)
+- Rotation - phone letterboxes after rotation or a custom size; the phone removes the bars from control coordinates (1414 FrameMapping), PC maps over the whole frame
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual
 - FrameQueue - SingleWriter (readers may overlap while a player is replaced): call Offer from the session read loop only; KeyframeRequested fires on that thread, so the handler must not block (Outbox.Post does not)
 - Frame writes - FrameCodec.WriteAsync is one write per frame but not thread-safe (SslStream rejects concurrent writes); send every frame type through Outbox.Post
