@@ -116,6 +116,7 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     $allow = Wait-Element '^Allow$'
     $allow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     if ($tls.ReadByte() -ne 2) { throw 'PC did not send Accept' }
+    $tls.ReadExactly([byte[]]::new(4), 0, 4) # its empty length
 
     $script:sent = 0
     $script:heard = 0
@@ -196,6 +197,7 @@ catch {
             $text = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($trace))
             $odd = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($trace), 1, (Get-Item $trace).Length - 1)
             [regex]::Matches("$text`n$odd", '[\x20-\x7E]{6,}').Value |
+                Where-Object { $_ -match 'Exception|HRESULT|0x8|Audio|Media|Playback|fail|denied|invalid|Phone|frame' -and $_ -notmatch '\.pdb|b__|g__' } |
                 Group-Object | ForEach-Object { Write-Host "  trace ($($_.Count)x): $($_.Name)" }
         }
         else { Write-Host 'No exception trace was written' }
