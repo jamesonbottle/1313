@@ -16,7 +16,7 @@ public sealed partial class MainWindow : Window
     private ReceiverSession? _playingSession;
     private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
-    private DispatcherTimer? _statsTimer;
+    private readonly StatsPanel _stats;
     private int _shownPort;
     private readonly Fullscreen _fullscreen;
 
@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         _capture = new PointerCapture(Video);
         _fullscreen = new Fullscreen(AppWindow);
+        _stats = new StatsPanel(Stats);
     }
 
     public MainViewModel ViewModel { get; }
@@ -96,7 +97,7 @@ public sealed partial class MainWindow : Window
         };
         _playback = playback;
         playback.Start();
-        StartStats(session, playback);
+        _stats.Start(session.Frames, playback);
         Info.Visibility = Visibility.Collapsed;
     }
 
@@ -105,33 +106,6 @@ public sealed partial class MainWindow : Window
     {
         _capture.Detach();
         session.Stop();
-    }
-
-    // Once a second: frames in from the phone, frames played, frames dropped, keyframe requests, bitrate.
-    private void StartStats(ReceiverSession session, VideoPlayback playback)
-    {
-        long received = 0, played = 0, bytes = 0;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        timer.Tick += (_, _) =>
-        {
-            var frames = session.Frames;
-            var total = playback.Played;
-            Stats.Text = $"in {frames.Received - received} fps · played {total - played} fps · " +
-                $"{(frames.Bytes - bytes) * 8 / 1_000_000.0:0.0} Mbit/s · dropped {frames.Discarded} · key requests {frames.KeyframeRequests}";
-            received = frames.Received;
-            played = total;
-            bytes = frames.Bytes;
-        };
-        Stats.Visibility = Visibility.Visible;
-        _statsTimer = timer;
-        timer.Start();
-    }
-
-    private void StopStats()
-    {
-        _statsTimer?.Stop();
-        _statsTimer = null;
-        Stats.Visibility = Visibility.Collapsed;
     }
 
     private void OnFullscreenKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -176,7 +150,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        StopStats();
+        _stats.Stop();
         _capture.Detach();
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = Visibility.Collapsed;

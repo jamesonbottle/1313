@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M3 works on devices; M4 rewritten: CI smoke test connects a fake phone, clicks Allow and expects video to play; M5, M6, M7 code written, CI green
+- State - M3 works on devices; M4 rewritten: CI smoke test connects a fake phone, clicks Allow and expects video to play; M5 to M8 code written
 - Untested - M4 with a real phone; latency; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M4 to M7 on devices
+- Next - check M4 to M8 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -15,7 +15,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M5 Polish - rewritten 2026-12-22 (Outbox: keyframe requests, control frames, Bye; Fullscreen); Stop button wiring kept; tick after a device check
 - [ ] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; tick after a device check (phone side: 1414 M6)
 - [ ] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; tick after a device check
-- [ ] M8 Video stats - not started; plan: one stats panel on the PC (extends the existing stats line): codec and decoder in use (name, hardware or software, if Media Foundation reports it), resolution, fps in and played, bitrate, dropped frames, keyframe requests, decode errors and player restarts, queue depth, latency estimate if measurable without protocol change; stays on `main` (not debug); platform check first - MediaPlayer.PlaybackSession and MediaStreamSource events, what Media Foundation exposes about the active decoder, before writing a counter
+- [ ] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); tick after a device check
 - [ ] M9 Codec selection - not started; plan: phone lists its hardware H.264 and HEVC encoders and the user or a default picks one (example name `c2.qti.hevc.encoder`); PC lists its hardware decoders and picks one or lets Media Foundation choose; codec and decoder choice agreed in Hello and Accept (PROTOCOL.md change, edit both repos together); first step is the platform check below, log the result under Decisions
   - Platform check first (PC) - does MediaStreamSource/MediaPlayer already pick the hardware decoder by itself; can MFTEnumEx (MFT_ENUM_FLAG_HARDWARE, MFMediaType_Video, H.264 and HEVC) list decoders per vendor (NVIDIA, Intel Quick Sync, AMD); can a specific one be forced, or is automatic choice the only public way; HEVC needs the Windows HEVC Video Extensions - check it is present. NVENC, Quick Sync and AMF are encoder APIs; for the PC (a decoder) the matching parts are NVDEC, Quick Sync decode and AMD VCN via DXVA or D3D11 video decode, all reached through Media Foundation
 
@@ -23,7 +23,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 - Git - commit and push straight to `main`; do not create branches or pull requests; existing branches are `main`, `m1-protocol`, `m2-session` and `debug`
 - Rewrite - add code only to things clearly unfinished; a part with a defect is rewritten from scratch (new design, delete the old), not patched; no chains of small bugfixes
-- Debug branch - every debug or diagnostic feature (recorders, dumps, extra logging, test-only buttons or overlays) goes on a separate `debug` branch, never on `main`; push it there even though other work goes straight to `main`; the stats line stays on `main`; CI publishes `debug` as pre-release `debug-N`
+- Debug branch - every debug or diagnostic feature (recorders, dumps, extra logging, test-only buttons or overlays) goes on a separate `debug` branch, never on `main`; push it there even though other work goes straight to `main`; the stats panel stays on `main`; CI publishes `debug` as pre-release `debug-N`
 - Debug merge - `main` holds the revert of the clip recorder (2aacd1c), so merging `main` into `debug` deletes it; revert that revert on `debug` after the first merge
 - Platform first - before writing any file, check whether Windows or .NET already ships the thing; log the choice under Decisions
 - One file = one thing; small files; no DI container; no logging framework
@@ -72,6 +72,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Encryption toggle - PC-owned switch, on at every start and never persisted, advertised as DNS-SD TXT `tls` via the same DnsServiceRegister call - phone-side switch (listener must know the mode before the first byte); sniffing the first byte (custom stream wrapper)
 - Plaintext link - same frames on a plain NetworkStream, no SslStream - a separate plaintext protocol
 - Plaintext limits - no pairing code, consent dialog shows an unencrypted warning, input control refused - a code from the nonce alone (binds nothing, false assurance)
+- Video stats - own counters plus MediaStreamSource.SampleRendered (rendered frames, SampleLag) and PlaybackSession natural size; bottom-right panel on `main` - active decoder name or hardware flag (MediaPlayer does not expose it; CodecQuery and MFTEnumEx list installed codecs, not the one in use: M9)
+- Latency - only render lag is shown - end-to-end figure (phone and PC clocks are not synced; needs a protocol change)
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - FrameQueue scans Annex B for NAL type 5 - extra keyframe flag on the wire (spec has none)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
@@ -97,7 +99,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - docs/PROTOCOL.md - wire spec shared with 1414
 - .github/workflows/ci.yml - windows-latest: test Core, publish x64 self-contained, smoke test, upload artifact; on push to main also a GitHub release `build-N` with screenshare-receiver-win-x64.zip (public, no account needed); on `debug` a pre-release `debug-N`
 - .gitattributes - .h264 as binary
-- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play and the app to return to waiting
+- tests/smoke/smoke.ps1 - boots the published app, acts as a phone over TLS, clicks Allow, expects video to play, prints the stats panel, expects the app to return to waiting
 - tests/smoke/clip.h264 - 3 s of 288x640 H.264 Annex B with access unit delimiters (ffmpeg testsrc)
 
 ### src/ScreenShare.Core (platform-neutral, testable anywhere)
@@ -122,7 +124,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Net/ReceiverSession.cs - one connection: read Hello (10 s timeout), raise ConsentRequested and await Allow or Deny while watching the socket, send Accept or Reject, push Video frames to FrameQueue, send RequestKeyframe, handle Bye, Stop() drains queued control frames, then sends Bye; RequestKeyframe() for decode errors; all writes go through Outbox; raises Ended. null certSha256 = plaintext (no code); SendInput(InputMessage) only after Accept, over TLS, and when Hello `input` is true
 - Playback/DecoderGate.cs - per decoder run: refuses frames before the first IDR; strictly increasing local timestamps; keyframe flag
 - Playback/RestartBudget.cs - at most 3 decoder restarts in any 10 s
-- Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests
+- Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
+- Stats/StatsSample.cs - cumulative counters of a session at one moment
+- Stats/StatsReport.cs - two samples → stats panel text
 
 ### src/ScreenShare.App (WinUI 3)
 
@@ -131,14 +135,15 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - NativeMethods.txt - CsWin32 API list for DNS-SD
 - NativeMethods.json - CsWin32 options
 - App.xaml, App.xaml.cs - entry; builds TlsCertificate, DnsSdAdvertiser and ReceiverHost by hand; creates MainWindow; passes the encryption switch to the host; disposes on exit
-- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); VideoPlayback handles decode errors; GaveUp ends the session; bottom-right stats line once a second (frames in, frames played, Mbit/s, dropped, key requests); Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
+- MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); VideoPlayback handles decode errors; GaveUp ends the session; Control toggle (shown only when Hello `input` is true, off at every session start); Encryption toggle (only while waiting) and Unencrypted badge
 - ViewModels/MainViewModel.cs - PC name, status text, port. EncryptionEnabled, default true
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
+- Views/StatsPanel.cs - once a second while playing: reads the counters and shows StatsReport in the bottom-right text
 - Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback) and TXT `tls=1` or `tls=0`; re-registers on toggle; deregisters on exit
-- Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts Played
-- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue through DecoderGate; raises Playing and Failed
+- Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
+- Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264, IsLive, BufferTime 0) pulling from FrameQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
 
 ### tests/ScreenShare.Core.Tests
 
@@ -146,7 +151,8 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - FrameCodecTests.cs - round trip, oversize, truncated
 - PairingCodeTests.cs - PROTOCOL.md test vector, other cert, leading zeros, wrong lengths
 - HelloMessageTests.cs - spec shape, round trip, limits, every invalid field, broken JSON
-- FrameQueueTests.cs - drop-until-IDR behavior
+- FrameQueueTests.cs - drop-until-IDR behavior, depth
+- StatsReportTests.cs - rates, totals, unreported values
 - DecoderGateTests.cs - IDR gate, timestamps
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release
@@ -163,7 +169,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 
 - Sample timestamps - a live MediaStreamSource drops samples behind its clock; the phone's ptsUs drifts from the PC clock, so DecoderGate stamps with the PC clock; symptom of the old way: 30 fps in and played, but the picture refreshed only at each IDR and was blocky between
 
-- Choppy video - read the stats line: `in` far above the phone's fps = encoder not capped; `in` fine but `played` low = decoder side; `dropped` and `key requests` climbing = queue overflow, each drop forces a big IDR and blocky video
+- Choppy video - read the stats panel: `in` far above the phone's fps = encoder not capped; `in` fine but `to decoder` or `shown` low = decoder side; `dropped` and `key requests` climbing = queue overflow, each drop forces a big IDR and blocky video
 
 - SslStream server - ephemeral self-signed keys fail on Schannel; export PFX and re-import
 - Firewall - first listen prompts Windows Firewall; allow Private networks

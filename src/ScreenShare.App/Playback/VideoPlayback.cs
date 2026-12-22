@@ -18,7 +18,9 @@ internal sealed class VideoPlayback : IDisposable
     private readonly RestartBudget _restarts = new(3, TimeSpan.FromSeconds(10));
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private DecoderRun? _run;
-    private long _played;
+    private long _fed;
+    private long _rendered;
+    private long _lagTicks;
     private bool _disposed;
 
     public VideoPlayback(MediaPlayerElement element, ReceiverSession session, HelloMessage hello)
@@ -29,8 +31,22 @@ internal sealed class VideoPlayback : IDisposable
         _ui = element.DispatcherQueue;
     }
 
-    // Samples handed to decoders over the whole session, for the on-screen stats.
-    public long Played => Interlocked.Read(ref _played);
+    // Counters for the on-screen stats, over the whole session. Fed and Rendered: from any thread.
+    public long Fed => Interlocked.Read(ref _fed);
+
+    public long Rendered => Interlocked.Read(ref _rendered);
+
+    // Of the last rendered frame; null if no player has reported one.
+    public TimeSpan? Lag => Rendered == 0 ? null : TimeSpan.FromTicks(Interlocked.Read(ref _lagTicks));
+
+    // UI thread.
+    public long DecodeErrors { get; private set; }
+
+    public long Restarts { get; private set; }
+
+    public int Width => _run?.Width ?? 0;
+
+    public int Height => _run?.Height ?? 0;
 
     public event Action? Playing;
 
@@ -41,7 +57,16 @@ internal sealed class VideoPlayback : IDisposable
 
     public void Start()
     {
-        var run = new DecoderRun(_session.Frames, _hello, () => Interlocked.Increment(ref _played));
+        var run = new DecoderRun(
+            _session.Frames,
+            _hello,
+            () => Interlocked.Increment(ref _fed),
+            lag =>
+            {
+                // Lag first: a reader that sees the count must see a lag.
+                Interlocked.Exchange(ref _lagTicks, lag.Ticks);
+                Interlocked.Increment(ref _rendered);
+            });
         run.Playing += () => OnUi(run, () => Playing?.Invoke());
         run.Failed += message => OnUi(run, () => Recover(message));
         _run = run;
@@ -66,6 +91,7 @@ internal sealed class VideoPlayback : IDisposable
     // The old run goes first, so two decoders never read the queue together.
     private void Recover(string message)
     {
+        DecodeErrors++;
         Release();
         if (!_restarts.TrySpend(_clock.Elapsed))
         {
@@ -73,6 +99,7 @@ internal sealed class VideoPlayback : IDisposable
             return;
         }
 
+        Restarts++;
         _session.RequestKeyframe();
         Recovering?.Invoke();
         Start();

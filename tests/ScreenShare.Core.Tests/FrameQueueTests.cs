@@ -18,6 +18,19 @@ public class FrameQueueTests
 
     private static VideoSample Sample(long pts, byte[] accessUnit) => new(pts, accessUnit);
 
+    [Fact]
+    public void DepthCountsWaitingFrames()
+    {
+        var queue = new FrameQueue(4);
+        queue.Offer(Sample(0, Idr));
+        queue.Offer(Sample(1, Delta));
+        Assert.Equal(2, queue.Depth);
+        Assert.Equal(4, queue.Capacity);
+
+        queue.Reader.TryRead(out _);
+        Assert.Equal(1, queue.Depth);
+    }
+
     private static long[] Drain(FrameQueue queue)
     {
         var pts = new List<long>();

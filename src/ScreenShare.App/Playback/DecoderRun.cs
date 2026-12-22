@@ -14,6 +14,7 @@ internal sealed class DecoderRun : IDisposable
 {
     private readonly FrameQueue _frames;
     private readonly Action _onSample;
+    private readonly Action<TimeSpan> _onRendered;
     private readonly DecoderGate _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _stop = new();
@@ -21,10 +22,11 @@ internal sealed class DecoderRun : IDisposable
     private readonly MediaSource _source;
     private int _playing;
 
-    public DecoderRun(FrameQueue frames, HelloMessage hello, Action onSample)
+    public DecoderRun(FrameQueue frames, HelloMessage hello, Action onSample, Action<TimeSpan> onRendered)
     {
         _frames = frames;
         _onSample = onSample;
+        _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
 
         var video = VideoEncodingProperties.CreateH264();
@@ -41,6 +43,7 @@ internal sealed class DecoderRun : IDisposable
         };
         stream.Starting += (_, args) => args.Request.SetActualStartPosition(TimeSpan.Zero);
         stream.SampleRequested += OnSampleRequested;
+        stream.SampleRendered += (_, args) => _onRendered(args.SampleLag);
 
         _source = MediaSource.CreateFromMediaStreamSource(stream);
         Player = new MediaPlayer { RealTimePlayback = true, AutoPlay = true };
@@ -56,6 +59,11 @@ internal sealed class DecoderRun : IDisposable
     }
 
     public MediaPlayer Player { get; }
+
+    // Size of the decoded picture; 0 until the player knows it.
+    public int Width => (int)Player.PlaybackSession.NaturalVideoWidth;
+
+    public int Height => (int)Player.PlaybackSession.NaturalVideoHeight;
 
     // Raised once, when decoded video starts to advance.
     public event Action? Playing;

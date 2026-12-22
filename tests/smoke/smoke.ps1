@@ -67,7 +67,7 @@ try {
 
     $script:sent = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    Wait-Element '^Playing$|^Playback failed' 40 -While {
+    $feed = {
         # Everything that is due by now, looping the clip.
         while ($script:sent -lt $clock.Elapsed.TotalSeconds * 30) {
             $pts = [BitConverter]::GetBytes([long]($script:sent * 1000000 / 30))
@@ -75,8 +75,14 @@ try {
             Send-Frame 4 ($pts + $units[$script:sent % $units.Count])
             $script:sent++
         }
-    } | ForEach-Object { if ($_.Current.Name -ne 'Playing') { throw $_.Current.Name } }
+    }
+    Wait-Element '^Playing$|^Playback failed' 40 -While $feed |
+        ForEach-Object { if ($_.Current.Name -ne 'Playing') { throw $_.Current.Name } }
     Write-Host "Video playing after $($script:sent) frames"
+
+    # The stats panel fills once a second; the log shows what this machine's player reports.
+    $stats = Wait-Element '(?s)^H\.264 .* to decoder [1-9]' 15 -While $feed
+    Write-Host "Stats panel:`n$($stats.Current.Name)"
 
     Send-Frame 6 ([byte[]]@())
     $tcp.Close()

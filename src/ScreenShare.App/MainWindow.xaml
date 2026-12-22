@@ -58,6 +58,7 @@
         <TextBlock
             x:Name="Stats"
             Margin="8"
+            TextAlignment="Right"
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
             Opacity="0.5"

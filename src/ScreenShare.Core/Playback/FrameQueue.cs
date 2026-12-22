@@ -22,6 +22,7 @@ public sealed class FrameQueue
     public FrameQueue(int capacity = DefaultCapacity)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
+        Capacity = capacity;
         _channel = Channel.CreateBounded<VideoSample>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -34,6 +35,11 @@ public sealed class FrameQueue
     public event Action? KeyframeRequested;
 
     public ChannelReader<VideoSample> Reader => _channel.Reader;
+
+    public int Capacity { get; }
+
+    // Frames waiting for the decoder right now.
+    public int Depth => _channel.Reader.Count;
 
     // Counters for the on-screen stats; written by the read loop, read from any thread.
     public long Received => Interlocked.Read(ref _received);
