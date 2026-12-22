@@ -31,15 +31,15 @@
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
         </StackPanel>
         <!-- The text over the video takes no mouse input: clicks and the wheel go through to the player. -->
-        <!-- Always visible during an unencrypted session, also over the video. -->
-        <TextBlock
-            IsHitTestVisible="False"
-            Margin="8"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Top"
-            Foreground="{ThemeResource SystemFillColorCautionBrush}"
-            Text="Unencrypted"
-            Visibility="{x:Bind ViewModel.UnencryptedVisibility, Mode=OneWay}" />
+        <StackPanel IsHitTestVisible="False" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <!-- Only on the waiting screen, never over the video. -->
+            <TextBlock x:Name="Decoder" Opacity="0.5" Text="{x:Bind ViewModel.Hevc, Mode=OneWay}" />
+            <!-- Always visible during an unencrypted session, also over the video. -->
+            <TextBlock
+                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                Text="Unencrypted"
+                Visibility="{x:Bind ViewModel.UnencryptedVisibility, Mode=OneWay}" />
+        </StackPanel>
         <!-- Stays visible over the video; also what the CI smoke test reads. -->
         <TextBlock
             x:Name="Badge"

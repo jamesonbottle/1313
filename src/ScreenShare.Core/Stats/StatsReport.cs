@@ -21,7 +21,7 @@ public static class StatsReport
             : "not reported";
 
         var text = string.Join('\n',
-            $"H.264 {size} · decoder not reported by Media Foundation",
+            $"{now.VideoName} {size} · decoder not reported by Media Foundation",
             string.Create(CultureInfo.InvariantCulture,
                 $"in {Rate(before.Received, now.Received):0} fps · to decoder {Rate(before.Fed, now.Fed):0} fps · {rendered}"),
             string.Create(CultureInfo.InvariantCulture,

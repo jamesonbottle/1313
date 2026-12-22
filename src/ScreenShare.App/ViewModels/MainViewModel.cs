@@ -11,6 +11,7 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
     private int _port;
 
     private bool _unencrypted;
+    private string _hevc = "";
 
     public string PcName { get; } = pcName;
 
@@ -28,6 +29,16 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
     }
 
     public Visibility UnencryptedVisibility => _unencrypted ? Visibility.Visible : Visibility.Collapsed;
+
+    // Empty until the codecs have been listed.
+    public string Hevc
+    {
+        get => _hevc;
+        private set => SetProperty(ref _hevc, value);
+    }
+
+    public void ShowHevc(bool installed) =>
+        Hevc = installed ? "H.265 (HEVC) decoder: available" : "H.265 (HEVC) decoder: not installed";
 
     public string Status
     {

@@ -22,10 +22,10 @@ public sealed class ReceiverSession
         _stream = stream;
         _certSha256 = certSha256;
         _outbox = new Outbox(stream, _stop.Cancel);
-        Frames = NewFrameQueue(FrameQueue.DefaultCapacity);
+        Frames = NewFrameQueue(FrameQueue.DefaultCapacity, VideoCodec.H264);
     }
 
-    // Replaced once, on a Hello with audio, before ConsentRequested.
+    // Replaced once, on a Hello with audio or H.265, before ConsentRequested.
     public FrameQueue Frames { get; private set; }
 
     // Stays empty when Hello announced no audio.
@@ -107,9 +107,9 @@ public sealed class ReceiverSession
         }
     }
 
-    private FrameQueue NewFrameQueue(int capacity)
+    private FrameQueue NewFrameQueue(int capacity, VideoCodec codec)
     {
-        var frames = new FrameQueue(capacity);
+        var frames = new FrameQueue(capacity, codec);
         frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
         return frames;
     }
@@ -123,9 +123,10 @@ public sealed class ReceiverSession
         }
 
         Hello = hello;
-        if (hello.Audio is not null)
+        if (hello.Audio is not null || hello.Video != VideoCodec.H264)
         {
-            Frames = NewFrameQueue(FrameQueue.AudioCapacity);
+            var capacity = hello.Audio is null ? FrameQueue.DefaultCapacity : FrameQueue.AudioCapacity;
+            Frames = NewFrameQueue(capacity, hello.Video);
         }
 
         var code = _certSha256 is null ? null : PairingCode.Compute(_certSha256, hello.Nonce);

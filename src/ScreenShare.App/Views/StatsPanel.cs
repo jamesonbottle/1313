@@ -23,7 +23,7 @@ internal sealed class StatsPanel
         _timer.Tick += (_, _) => Refresh();
     }
 
-    public void Start(FrameQueue frames, AudioQueue audio, AudioFormat? format, VideoPlayback playback)
+    public void Start(FrameQueue frames, AudioQueue audio, AudioFormat? format, VideoCodec video, VideoPlayback playback)
     {
         _read = () => new StatsSample(
             _clock.Elapsed,
@@ -42,7 +42,8 @@ internal sealed class StatsPanel
             playback.Lag,
             format?.Bitrate,
             audio.Received,
-            format?.Codec == AudioCodec.Opus ? "Opus" : "AAC");
+            format?.Codec == AudioCodec.Opus ? "Opus" : "AAC",
+            video == VideoCodec.H265 ? "H.265" : "H.264");
         _last = _read();
         _text.Text = "";
         _text.Visibility = Visibility.Visible;

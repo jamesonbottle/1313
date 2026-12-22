@@ -31,12 +31,14 @@ internal sealed class DecoderRun : IDisposable
         _frames = frames;
         _audio = audio;
         _hasAudio = hello.Audio is not null;
-        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline());
+        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline(), hello.Video);
         _onSample = onSample;
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
 
-        var video = VideoEncodingProperties.CreateH264();
+        var video = hello.Video == VideoCodec.H265
+            ? VideoEncodingProperties.CreateHevc()
+            : VideoEncodingProperties.CreateH264();
         video.Width = (uint)hello.Width;
         video.Height = (uint)hello.Height;
         video.FrameRate.Numerator = (uint)hello.Fps;

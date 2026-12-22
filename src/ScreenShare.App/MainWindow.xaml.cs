@@ -14,6 +14,7 @@ namespace ScreenShare.App;
 public sealed partial class MainWindow : Window
 {
     private Task _dialogClosed = Task.CompletedTask;
+    private ContentDialog? _notice;
     private ReceiverSession? _playingSession;
     private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
@@ -71,9 +72,10 @@ public sealed partial class MainWindow : Window
         };
         _playback = playback;
         playback.Start();
-        _stats.Start(session.Frames, session.Audio, hello.Audio, playback);
+        _stats.Start(session.Frames, session.Audio, hello.Audio, hello.Video, playback);
         _videoWindow.Show(video);
         Info.Visibility = Visibility.Collapsed;
+        Decoder.Visibility = Visibility.Collapsed;
     }
 
     // Detach first: the pointer Up it queues must go out before Bye.
@@ -137,11 +139,28 @@ public sealed partial class MainWindow : Window
         StopButton.Visibility = Visibility.Collapsed;
         _videoWindow.Hide();
         Info.Visibility = Visibility.Visible;
+        Decoder.Visibility = Visibility.Visible;
         _playingSession = null;
     }
 
     private async Task AskAsync(ReceiverSession session, ConsentRequest request)
     {
+        // A notice about an earlier phone must not hold this request back.
+        _notice?.Hide();
+
+        if (session.Hello is { Video: VideoCodec.H265 })
+        {
+            // Asked again: the extension may have been installed since the app started.
+            var installed = await HevcDecoder.IsInstalledAsync();
+            ViewModel.ShowHevc(installed);
+            if (!installed)
+            {
+                request.Deny();
+                await ShowNoHevcAsync(request.PhoneName);
+                return;
+            }
+        }
+
         // WinUI allows one open ContentDialog; let the previous one finish closing.
         await _dialogClosed;
         if (request.Decision.IsCompleted)
@@ -175,5 +194,27 @@ public sealed partial class MainWindow : Window
         {
             request.Deny();
         }
+    }
+
+    private async Task ShowNoHevcAsync(string phoneName)
+    {
+        await _dialogClosed;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "H.265 is not available on this PC",
+            Content = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = $"{phoneName} wants to send H.265 video, but Windows has no HEVC decoder. " +
+                    "Install HEVC Video Extensions from the Microsoft Store, or choose H.264 on the phone.",
+            },
+            CloseButtonText = "OK",
+        };
+        _notice = dialog;
+        var shown = dialog.ShowAsync().AsTask();
+        _dialogClosed = shown;
+        await shown;
+        _notice = null;
     }
 }
