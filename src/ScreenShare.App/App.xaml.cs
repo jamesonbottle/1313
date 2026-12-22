@@ -10,8 +10,7 @@ public partial class App : Application
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(3);
 
     private TlsCertificate? _certificate;
-    private ReceiverServer? _server;
-    private DnsSdAdvertiser? _advertiser;
+    private ReceiverHost? _host;
     private MainWindow? _window;
 
     public App() => InitializeComponent();
@@ -20,14 +19,14 @@ public partial class App : Application
     {
         var viewModel = new MainViewModel(DnsSdAdvertiser.InstanceName);
         _window = new MainWindow(viewModel);
-        _window.EncryptionChanged += encrypted => _ = RestartAsync(viewModel, encrypted);
+        _window.EncryptionChanged += encrypted => _ = SwitchAsync(viewModel, encrypted);
         _window.Closed += (_, _) => Shutdown();
         _window.Activate();
 
         try
         {
             _certificate = TlsCertificate.CreateSelfSigned();
-            _advertiser = new DnsSdAdvertiser();
+            _host = new ReceiverHost(_certificate, new DnsSdAdvertiser());
         }
         catch (Exception ex)
         {
@@ -35,38 +34,28 @@ public partial class App : Application
             return;
         }
 
+        _host.SessionStarted += _window.Attach;
+        _host.Changed += () => _window.ShowListener(_host);
+
         // Encryption is on at every start and never persisted.
-        await RestartAsync(viewModel, encrypted: true);
+        await SwitchAsync(viewModel, encrypted: true);
     }
 
-    // (Re)starts the listener and the DNS-SD record. The window keeps its switch disabled
-    // meanwhile, so calls never overlap.
-    private async Task RestartAsync(MainViewModel viewModel, bool encrypted)
+    private async Task SwitchAsync(MainViewModel viewModel, bool encrypted)
     {
-        _window!.CanToggleEncryption = false;
+        if (_host is null)
+        {
+            return;
+        }
+
         try
         {
-            if (_server is not null)
-            {
-                await _advertiser!.UnregisterAsync();
-                await _server.DisposeAsync();
-                _server = null;
-            }
-
-            _server = new ReceiverServer(_certificate!, encrypted: encrypted);
-            _server.SessionStarted += _window.Attach;
-            _server.Start();
-            viewModel.EncryptionEnabled = encrypted;
-            viewModel.ShowWaiting(_server.Port);
-
-            await _advertiser!.RegisterAsync(_server.Port, encrypted);
+            await _host.SwitchAsync(encrypted);
         }
         catch (Exception ex)
         {
             viewModel.ShowError(ex.Message);
         }
-
-        _window.CanToggleEncryption = true;
     }
 
     // Blocks briefly so the phone gets Bye and the DNS-SD record is withdrawn before the process ends.
@@ -74,14 +63,9 @@ public partial class App : Application
     {
         var cleanup = Task.Run(async () =>
         {
-            if (_advertiser is not null)
+            if (_host is not null)
             {
-                await _advertiser.DisposeAsync();
-            }
-
-            if (_server is not null)
-            {
-                await _server.DisposeAsync();
+                await _host.DisposeAsync();
             }
 
             _certificate?.Dispose();

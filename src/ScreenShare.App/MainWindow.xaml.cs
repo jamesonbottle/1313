@@ -17,6 +17,7 @@ public sealed partial class MainWindow : Window
     private VideoPlayback? _playback;
     private readonly PointerCapture _capture;
     private DispatcherTimer? _statsTimer;
+    private int _shownPort;
     private readonly Fullscreen _fullscreen;
 
     public MainWindow(MainViewModel viewModel)
@@ -29,10 +30,30 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    // The user flipped the encryption switch; App restarts the listener.
+    // The user flipped the encryption switch; App passes it to ReceiverHost.
     public event Action<bool>? EncryptionChanged;
 
-    public bool CanToggleEncryption { set => EncryptionSwitch.IsEnabled = value; }
+    // Makes the switch, the badge and the port follow the listener. Any thread.
+    public void ShowListener(ReceiverHost host) => DispatcherQueue.TryEnqueue(() =>
+    {
+        ViewModel.EncryptionEnabled = host.Encrypted;
+        if (host.Port != _shownPort)
+        {
+            _shownPort = host.Port;
+            if (_shownPort != 0)
+            {
+                ViewModel.ShowWaiting(_shownPort);
+            }
+        }
+
+        // Raises Toggled when it changes the value; the host ignores the mode it already has.
+        if (!host.Switching)
+        {
+            EncryptionSwitch.IsOn = host.Encrypted;
+        }
+
+        EncryptionSwitch.IsEnabled = host.CanSwitch;
+    });
 
     private void OnEncryptionToggled(object sender, RoutedEventArgs e) =>
         EncryptionChanged?.Invoke(((ToggleSwitch)sender).IsOn);
@@ -40,14 +61,11 @@ public sealed partial class MainWindow : Window
     // Called on a thread-pool thread, right before the session runs.
     public void Attach(ReceiverSession session)
     {
-        // No switching while a session runs.
-        DispatcherQueue.TryEnqueue(() => CanToggleEncryption = false);
         session.ConsentRequested += request => DispatcherQueue.TryEnqueue(() => _ = AskAsync(session, request));
         session.Ended += _ => DispatcherQueue.TryEnqueue(() =>
         {
             StopPlayback(session);
             ViewModel.ShowWaiting();
-            CanToggleEncryption = true;
         });
     }
 

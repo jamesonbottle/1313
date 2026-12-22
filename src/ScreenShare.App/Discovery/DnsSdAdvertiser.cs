@@ -2,14 +2,15 @@ using System.ComponentModel;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using ScreenShare.Core.Net;
 using Windows.Win32;
 using Windows.Win32.NetworkManagement.Dns;
 
 namespace ScreenShare.App.Discovery;
 
 // Advertises the receiver as _screenshare._tcp through the Windows DNS-SD API.
-// Calls must not overlap: register, unregister and dispose from one place.
-public sealed class DnsSdAdvertiser : IAsyncDisposable
+// Calls must not overlap: ReceiverHost serializes them.
+public sealed class DnsSdAdvertiser : IServiceAdvertiser
 {
     private const string ServiceType = "_screenshare._tcp.local";
     private const uint RequestPending = 9506; // DNS_REQUEST_PENDING
@@ -52,8 +53,6 @@ public sealed class DnsSdAdvertiser : IAsyncDisposable
         await registration.Stop().WaitAsync(CompletionTimeout).ConfigureAwait(false);
         registration.Free();
     }
-
-    public async ValueTask DisposeAsync() => await UnregisterAsync().ConfigureAwait(false);
 
     private static string ToLabel(string hostName)
     {
