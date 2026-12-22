@@ -188,7 +188,6 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 
 ## Gotchas
 
-- Audio output - with no output device (CI runner, PC without speakers) the run is video only; checked when a decoder run starts
 - Audio - a session that announces audio and then sends none may stall video (the player waits for both streams); not checked
 - Old PC build - closes the session on the first Audio frame; update both apps together
 - Sample timestamps - a live MediaStreamSource drops samples behind its clock; the phone's ptsUs drifts from the PC clock, so DecoderGate stamps with the PC clock; symptom of the old way: 30 fps in and played, but the picture refreshed only at each IDR and was blocky between

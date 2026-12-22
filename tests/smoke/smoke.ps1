@@ -3,17 +3,7 @@ param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
-# With audio, record the app's .NET exceptions, to say why it dropped the phone if it does.
-$trace = Join-Path ([IO.Path]::GetTempPath()) 'screenshare-exceptions.nettrace'
-if ($Audio) {
-    $env:DOTNET_EnableEventPipe = '1'
-    $env:DOTNET_EventPipeConfig = 'Microsoft-Windows-DotNETRuntime:0x8000:4'
-    $env:DOTNET_EventPipeOutputPath = $trace
-}
 $app = Start-Process $AppPath -PassThru
-# The second copy must not write over the trace.
-$env:DOTNET_EnableEventPipe = $null
-
 function Get-Elements {
     if ($app.HasExited) {
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } |
@@ -63,7 +53,8 @@ function Get-AccessUnits {
 function Get-AudioFrames {
     $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/tone.aac")
     for ($i = 0; $i + 7 -le $bytes.Length; $i += $length) {
-        $length = (($bytes[$i + 3] -band 3) -shl 11) -bor ($bytes[$i + 4] -shl 3) -bor ($bytes[$i + 5] -shr 5)
+        # [int] first: PowerShell shifts a [byte] within 8 bits.
+        $length = (([int]$bytes[$i + 3] -band 3) -shl 11) -bor ([int]$bytes[$i + 4] -shl 3) -bor ([int]$bytes[$i + 5] -shr 5)
         , [byte[]]$bytes[$i..($i + $length - 1)]
     }
 }
@@ -97,9 +88,6 @@ try {
     if ($Audio) {
         $hello = $hello.TrimEnd('}') + ',"audio":{"sampleRate":48000,"channels":2,"bitrate":128000}}'
         $tones = @(Get-AudioFrames)
-        # What the machine can play: without an output device the app shows the video alone.
-        Write-Host "Audio service: $((Get-Service Audiosrv -ErrorAction SilentlyContinue).Status)"
-        Write-Host "Sound devices: $(@(Get-CimInstance Win32_SoundDevice).Count)"
     }
     Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello))
 
@@ -122,13 +110,6 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     $script:heard = 0
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $feed = {
-        # What the PC says: 5 = keyframe request (a decoder restart or a drop), 6 = Bye (it gave up or was stopped).
-        while ($tcp.Available -gt 0) {
-            $header = [byte[]]::new(5)
-            $tls.ReadExactly($header, 0, 5)
-            Write-Host "PC sent frame $($header[0]) at video frame $($script:sent)"
-        }
-        # Everything that is due by now, looping the clip.
         while ($Audio -and $script:heard -lt $clock.Elapsed.TotalSeconds * 48000 / 1024) {
             Send-Frame 16 ((Get-Pts ($script:heard * 1024 * 1000000 / 48000)) + $tones[$script:heard % $tones.Count])
             $script:heard++
@@ -178,31 +159,6 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     if (-not $app.CloseMainWindow()) { throw 'The window did not take the close request' }
     if (-not $app.WaitForExit(15000)) { throw 'The process stayed alive after its window closed' }
     Write-Host 'Closed: process ended'
-}
-catch {
-    Write-Host "Failed after $($script:sent) video frames. App exited: $($app.HasExited)"
-    if (-not $app.HasExited) { Get-Elements | ForEach-Object { Write-Host "  $($_.Current.Name)" } }
-    try {
-        while (($type = $tls.ReadByte()) -ge 0) {
-            Write-Host "PC sent frame $type"
-            $tls.ReadExactly([byte[]]::new(4), 0, 4)
-        }
-        Write-Host 'PC closed the connection'
-    }
-    catch { Write-Host "Reading from the PC: $($_.Exception.Message)" }
-    if ($Audio) {
-        # The trace is complete once the process has ended; its strings are UTF-16.
-        if (-not $app.HasExited) { $app.CloseMainWindow() | Out-Null; $app.WaitForExit(15000) | Out-Null }
-        if (Test-Path $trace) {
-            $text = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($trace))
-            $odd = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($trace), 1, (Get-Item $trace).Length - 1)
-            [regex]::Matches("$text`n$odd", '[\x20-\x7E]{6,}').Value |
-                Where-Object { $_ -match 'Exception|HRESULT|0x8|Audio|Media|Playback|fail|denied|invalid|Phone|frame' -and $_ -notmatch '\.pdb|b__|g__' } |
-                Group-Object | ForEach-Object { Write-Host "  trace ($($_.Count)x): $($_.Name)" }
-        }
-        else { Write-Host 'No exception trace was written' }
-    }
-    throw
 }
 finally {
     if (-not $app.HasExited) { Stop-Process $app }
