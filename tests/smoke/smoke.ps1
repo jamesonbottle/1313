@@ -63,6 +63,9 @@ try {
     }
     Write-Host 'Second copy exited'
 
+    # The phone's reachability check: connect and close without a byte.
+    [Net.Sockets.TcpClient]::new('127.0.0.1', $port).Close()
+
     $tcp = [Net.Sockets.TcpClient]::new('127.0.0.1', $port)
     $tls = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
     $tls.AuthenticateAsClient('screenshare')
@@ -120,6 +123,11 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     $rect = [Smoke.User32+RECT]::new()
     [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
     if ($rect.Right -ne $before.Right -or $rect.Bottom -ne $before.Bottom) { throw 'Window did not get its old size back' }
+
+    # Closing the window must end the process, or the PC stays advertised.
+    if (-not $app.CloseMainWindow()) { throw 'The window did not take the close request' }
+    if (-not $app.WaitForExit(15000)) { throw 'The process stayed alive after its window closed' }
+    Write-Host 'Closed: process ended'
 }
 finally {
     if (-not $app.HasExited) { Stop-Process $app }

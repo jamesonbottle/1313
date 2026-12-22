@@ -4,6 +4,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 - Roles - PC listens and advertises; phone connects and sends video
 - Discovery - DNS-SD service `_screenshare._tcp`; instance name = PC name; port = listener port; no TXT keys
+- Reachability - the phone lists a PC only while its port accepts TCP; the PC ignores a connection closed without data
 - Transport - TCP + TLS 1.3 by default; PC presents a self-signed cert generated per app run; phone skips chain validation, trust comes from the pairing code; plaintext only when the phone user turns encryption off
 - Frame - `type u8 | length u32 big-endian | payload`; payload over 8 MiB, unknown or reserved type = protocol error, close socket
 
