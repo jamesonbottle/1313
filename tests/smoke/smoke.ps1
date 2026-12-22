@@ -55,6 +55,14 @@ try {
     $port = [int]((Wait-Element '^Port \d+$').Current.Name -replace 'Port ', '')
     $units = @(Get-AccessUnits)
 
+    # A second copy must leave at once, or the PC is advertised twice.
+    $second = Start-Process $AppPath -PassThru
+    if (-not $second.WaitForExit(20000)) {
+        Stop-Process $second
+        throw 'A second receiver stayed open'
+    }
+    Write-Host 'Second copy exited'
+
     $tcp = [Net.Sockets.TcpClient]::new('127.0.0.1', $port)
     $tls = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
     $tls.AuthenticateAsClient('screenshare')

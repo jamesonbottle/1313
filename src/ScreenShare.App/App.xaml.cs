@@ -17,6 +17,12 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (!SingleInstance.TryClaim())
+        {
+            Exit();
+            return;
+        }
+
         var viewModel = new MainViewModel(DnsSdAdvertiser.InstanceName);
         _window = new MainWindow(viewModel);
         _window.Closed += (_, _) => Shutdown();

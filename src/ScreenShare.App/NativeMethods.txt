@@ -8,3 +8,7 @@ RemoveWindowSubclass
 GetSystemMetricsForDpi
 GetDpiForWindow
 RECT
+FindWindow
+IsIconic
+ShowWindow
+SetForegroundWindow

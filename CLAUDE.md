@@ -69,6 +69,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - JSON - System.Text.Json - none
 - TLS cert - CertificateRequest self-signed per run - none
 - Consent UI - ContentDialog - custom window
+- One instance - named mutex, a second copy brings the first forward and exits - AppInstance redirect (unpackaged copies in different folders may count as different apps)
 - Window shape - WM_SIZING through SetWindowSubclass, AppWindow resize for other size changes, IsMaximizable off - bars inside a free-size window; WinUI has no aspect ratio setting
 - Fullscreen - AppWindow presenter FullScreen - custom
 - Pairing - 6-digit code shown on both screens, nothing persisted - saved pairing (later)
@@ -141,8 +142,9 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 ### src/ScreenShare.App (WinUI 3)
 
 - ScreenShare.App.csproj - WinExe, WinUI, unpackaged, self-contained, references Core
+- SingleInstance.cs - one receiver per Windows session
 - app.manifest - PerMonitorV2 DPI, Windows 11 supportedOS
-- NativeMethods.txt - CsWin32 API list for DNS-SD
+- NativeMethods.txt - CsWin32 API list (DNS-SD, window)
 - NativeMethods.json - CsWin32 options
 - App.xaml, App.xaml.cs - entry; builds TlsCertificate, DnsSdAdvertiser and ReceiverHost by hand; creates MainWindow; listens, then advertises; disposes on exit
 - MainWindow.xaml, MainWindow.xaml.cs - PC name, status, port; shows ConsentDialog per session; MediaPlayerElement without transport controls while playing, with a small status badge. F11, Esc and double-click fullscreen, Stop button (detaches pointer capture first so the final Up goes out before Bye); VideoPlayback handles decode errors; GaveUp ends the session; Control toggle (shown only when Hello `input` is true, off at every session start); Unencrypted badge during a plaintext session
@@ -194,6 +196,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
 - Video larger than the screen - the minimum is then the largest size that fits, so the window cannot shrink at all; a lower resolution on the phone (M9) leaves room
 - Full screen - the screen's shape differs from the video's, so bars stay there
+- "name (1)" in the phone's list - the PC is advertised twice, usually by two running copies; the phone saves no PC, the list comes from the network
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation or a custom size; the phone removes the bars from control coordinates (1414 FrameMapping), PC maps over the whole frame
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual
