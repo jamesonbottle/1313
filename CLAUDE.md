@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12 done; M13 (keyboard) planned only
-- Untested - M9 (60 fps and custom sizes), M10, M11 and M12 (audio) on devices; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M9 to M12 on devices
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12 done; M13 (keyboard) and M15 (Opus) planned only
+- Untested - M9 (60 fps and custom sizes), M10 and M11 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 to M11 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -19,9 +19,12 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M9 Custom bitrate and resolution, 30 or 60 fps - phone only (1414 M9), fixed for a session; no PC code change (Hello carries size and fps, stats panel shows them); not checked on devices
 - [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
 - [x] M11 Window takes the video's shape - no bars while restored, side edges only narrow, never smaller than the video's resolution unless the screen is, maximize off while playing, rotation not accommodated; all window sizing and video geometry rewritten from scratch (VideoWindow, WindowSizing, VideoShape, PointerMapper); not checked on devices; PC only
-- [x] M12 Audio - AAC-LC ADTS in Audio frames (0x10), Hello `audio`, second stream on the MediaStreamSource, DecoderGate with a shared PlaybackTimeline when there is audio (video alone keeps PC-clock stamps); CI green with a tone sent beside the video (run 51052968475); sound not heard yet, not checked on devices; phone side is 1414 M12
+- [x] M12 Audio - AAC-LC ADTS in Audio frames (0x10), Hello `audio`, second stream on the MediaStreamSource, DecoderGate with a shared PlaybackTimeline when there is audio (video alone keeps PC-clock stamps); CI green with a tone sent beside the video (run 51052968475); video waits for audio; checked on devices (user check 2026-12-22); phone side is 1414 M12
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
+- [ ] M15 Opus audio (plan only) - second audio codec beside AAC, chosen in a dropdown on the phone; lower delay expected, header saving about 2 kbit/s
+  - First - check that MediaStreamSource plays raw Opus packets; stop if it does not
+  - PC - Hello `audio` names the codec (absent = AAC); Audio frames carry one Opus packet; PROTOCOL.md in both repos; phone side is 1414 M15
 
 ## Rules
 
