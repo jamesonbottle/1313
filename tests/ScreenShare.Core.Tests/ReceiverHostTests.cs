@@ -46,6 +46,18 @@ public class ReceiverHostTests
     }
 
     [Fact]
+    public async Task Server_DisposedRightAfterStart_DoesNotThrow()
+    {
+        using var certificate = TlsCertificate.CreateSelfSigned();
+        for (var i = 0; i < 100; i++)
+        {
+            var server = new ReceiverServer(certificate);
+            server.Start();
+            await server.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task Switch_IsRefusedDuringASession()
     {
         using var certificate = TlsCertificate.CreateSelfSigned();

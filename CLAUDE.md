@@ -14,7 +14,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M4 Playback - rewritten 2026-12-22 (VideoPlayback, DecoderRun, DecoderGate, RestartBudget); CI smoke test green (run 50915694121); real phone screen not yet seen on the PC
 - [ ] M5 Polish - rewritten 2026-12-22 (Outbox: keyframe requests, control frames, Bye; Fullscreen); Stop button wiring kept; tick after a device check
 - [ ] M6 Input - PointerCapture rewritten 2026-12-22 (TouchTracker, WheelAccumulator); InputMessage, PointerMapper, ReceiverSession.SendInput, Control toggle kept; tick after a device check (phone side: 1414 M6)
-- [ ] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost); plaintext mode, TXT `tls`, switch in UI kept; tick after a device check
+- [ ] M7 Encryption toggle - listener restart rewritten 2026-12-22 (ReceiverHost, ReceiverServer); plaintext mode, TXT `tls`, switch in UI kept; tick after a device check
 - [ ] M8 Video stats - not started; plan: one stats panel on the PC (extends the existing stats line): codec and decoder in use (name, hardware or software, if Media Foundation reports it), resolution, fps in and played, bitrate, dropped frames, keyframe requests, decode errors and player restarts, queue depth, latency estimate if measurable without protocol change; stays on `main` (not debug); platform check first - MediaPlayer.PlaybackSession and MediaStreamSource events, what Media Foundation exposes about the active decoder, before writing a counter
 - [ ] M9 Codec selection - not started; plan: phone lists its hardware H.264 and HEVC encoders and the user or a default picks one (example name `c2.qti.hevc.encoder`); PC lists its hardware decoders and picks one or lets Media Foundation choose; codec and decoder choice agreed in Hello and Accept (PROTOCOL.md change, edit both repos together); first step is the platform check below, log the result under Decisions
   - Platform check first (PC) - does MediaStreamSource/MediaPlayer already pick the hardware decoder by itself; can MFTEnumEx (MFT_ENUM_FLAG_HARDWARE, MFMediaType_Video, H.264 and HEVC) list decoders per vendor (NVIDIA, Intel Quick Sync, AMD); can a specific one be forced, or is automatic choice the only public way; HEVC needs the Windows HEVC Video Extensions - check it is present. NVENC, Quick Sync and AMF are encoder APIs; for the PC (a decoder) the matching parts are NVDEC, Quick Sync decode and AMD VCN via DXVA or D3D11 video decode, all reached through Media Foundation
@@ -151,7 +151,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - RestartBudgetTests.cs - limit and window expiry
 - TouchTrackerTests.cs - Down and Up, press off the video, held Move, Release
 - WheelAccumulatorTests.cs - fractions, direction change
-- ReceiverHostTests.cs - mode switch, failed unregister, refused during a session
+- ReceiverHostTests.cs - mode switch, failed unregister, dispose right after start, refused during a session
 - OutboxTests.cs - order, Bye last, refused after close, write failure
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
