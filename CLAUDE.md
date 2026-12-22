@@ -5,9 +5,9 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9 and M10 done
-- Untested - M9 (60 fps and custom sizes) and M10 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
-- Next - check M9 and M10 on devices
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11 done; M12 (audio) and M13 (keyboard) planned only
+- Untested - M9 (60 fps and custom sizes), M10 and M11 on devices; no .NET SDK in the authoring sandbox, CI is the only runner
+- Next - check M9 to M11 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
 - [x] M2 Session - TlsCertificate, ConsentRequest, ReceiverServer, ReceiverSession, loopback test with fake phone (CI: Test Core 100 passed, 0 failed, run 50692837133)
 - [x] M3 Discovery - DnsSdAdvertiser; phone finds the PC (checked on devices)
@@ -18,6 +18,13 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M8 Video stats - written 2026-12-22 (StatsSample, StatsReport, StatsPanel replace the one-line stats; phone side: 1414 M8); checked on devices
 - [x] M9 Custom bitrate and resolution, 30 or 60 fps - phone only (1414 M9), fixed for a session; no PC code change (Hello carries size and fps, stats panel shows them); not checked on devices
 - [x] M10 Phone owns encryption - PC switch removed, one listener takes TLS or plaintext by the first byte (replaces the M7 toggle); not checked on devices; phone side is 1414 M10
+- [x] M11 Window takes the video's shape - no bars while restored (AspectLock, AspectLimit); side edges cannot widen past the video, maximize off while playing, rotation not accommodated; not checked on devices; PC only
+- [ ] M12 Audio (plan only) - phone audio as AAC-LC, bitrate a custom field on the phone, 64-320 kbps, saved with the M9 settings; audio in sync with video
+  - Protocol - audio frame types from the reserved 10-1F, each with ptsUs; codec config and bitrate announced; PROTOCOL.md in both repos
+  - Sync - one clock and one zero for audio and video ptsUs on the phone; DecoderGate now replaces video ptsUs with the PC clock, which must change to a shared mapping for both streams, or they drift
+  - PC - AAC as a second stream descriptor on the same MediaStreamSource (platform decoder); phone side is 1414 M12
+- [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
+  - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 
 ## Rules
 
@@ -62,6 +69,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - JSON - System.Text.Json - none
 - TLS cert - CertificateRequest self-signed per run - none
 - Consent UI - ContentDialog - custom window
+- Window shape - WM_SIZING through SetWindowSubclass, AppWindow resize for other size changes, IsMaximizable off - bars inside a free-size window; WinUI has no aspect ratio setting
 - Fullscreen - AppWindow presenter FullScreen - custom
 - Pairing - 6-digit code shown on both screens, nothing persisted - saved pairing (later)
 - Mouse capture - WinUI pointer events on the player (PointerPressed, Moved, Released, WheelChanged; CapturePointer while a button is down) - Raw Input or low-level mouse hook (global, not needed)
@@ -127,6 +135,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Playback/FrameQueue.cs - bounded Channel of VideoSample; starts waiting for an IDR; when full, drops until next IDR and raises KeyframeRequested once per drop episode; IDR found by Annex B scan; counters Received, Bytes, Discarded, KeyframeRequests; Depth and Capacity
 - Stats/StatsSample.cs - cumulative counters of a session at one moment
 - Stats/StatsReport.cs - two samples → stats panel text
+- Display/AspectLimit.cs - video size and dragged edge → window rectangle without bars
 
 ### src/ScreenShare.App (WinUI 3)
 
@@ -140,6 +149,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Input/PointerCapture.cs - attaches to the player (handlers added with handledEventsToo); left button → TouchTracker, wheel → WheelAccumulator → Scroll, right → Back, middle → Home, X1 → Recents; timer sends a held-back Move; idle when Control is off
 - Views/StatsPanel.cs - once a second while playing: reads the counters and shows StatsReport in the bottom-right text
 - Views/Fullscreen.cs - AppWindow full screen: Toggle, Exit
+- Views/AspectLock.cs - while playing, the window has the video's shape; restores the old width afterwards
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
 - Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts
@@ -162,6 +172,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - FakePhone.cs - test double for the sender: loopback TLS 1.3 client, no cert validation, keeps the cert hash
 - ReceiverServerTests.cs - loopback TLS with a fake phone: Hello → consent → Accept → Video → Bye; Deny, busy server, new phone after end, phone leaves during consent, Video before Hello, invalid Hello, slow consumer → RequestKeyframe, Stop → Bye. M6 adds: SendInput reaches the phone only when Hello `input` is true; Stop sends queued input before Bye; RequestKeyframe reaches the phone
 - InputMessageTests.cs - payload bytes for each type, extreme coordinates, negative dy
+- AspectLimitTests.cs - side edges, height drives width, fixed corner, minimum width
 - PointerMapperTests.cs - letterbox and pillarbox mapping, corners, point on the bars returns null, wheel notch sign
 - PlainTransportTests.cs - plaintext loopback: Hello → consent (null code) → Accept → Video; SendInput refused; TLS on the same listener; unknown first byte closed
 
@@ -180,6 +191,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Pointer capture - call CapturePointer on press so Up still arrives outside the player; send Up on PointerCaptureLost
 - Chorded buttons - with one button held, another press or release arrives as PointerMoved; read button state, not event names
 - Wheel - MouseWheelDelta is 120 per notch; positive = wheel up = finger moves down on the phone (dy > 0)
+- Full screen - the screen's shape differs from the video's, so bars stay there
 - Double-click - fullscreen gesture would also tap the phone; off while control is on
 - Rotation - phone letterboxes after rotation or a custom size; the phone removes the bars from control coordinates (1414 FrameMapping), PC maps over the whole frame
 - Plaintext - anyone on the LAN can watch the stream or answer as the PC; keep the badge visible; Allow stays manual

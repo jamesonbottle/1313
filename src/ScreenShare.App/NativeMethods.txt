@@ -2,3 +2,9 @@ DnsServiceRegister
 DnsServiceDeRegister
 DnsServiceConstructInstance
 DnsServiceFreeInstance
+SetWindowSubclass
+DefSubclassProc
+RemoveWindowSubclass
+GetSystemMetricsForDpi
+GetDpiForWindow
+RECT
