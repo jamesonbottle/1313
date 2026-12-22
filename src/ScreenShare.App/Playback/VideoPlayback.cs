@@ -18,6 +18,7 @@ internal sealed class VideoPlayback : IDisposable
     private readonly RestartBudget _restarts = new(3, TimeSpan.FromSeconds(10));
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private DecoderRun? _run;
+    private CancellationTokenSource? _awaitingKeyframe;
     private long _fed;
     private long _rendered;
     private long _lagTicks;
@@ -55,12 +56,62 @@ internal sealed class VideoPlayback : IDisposable
     // Raised once, when the restart budget is spent; the owner ends the session.
     public event Action<string>? GaveUp;
 
+    // UI thread. A codec that needs a sequence header gets its decoder when the first keyframe arrives.
     public void Start()
+    {
+        if (!_hello.Video.NeedsSequenceHeader)
+        {
+            Run([]);
+            return;
+        }
+
+        _awaitingKeyframe = new CancellationTokenSource();
+        _ = RunAtKeyframeAsync(_awaitingKeyframe.Token);
+    }
+
+    // Leaves the keyframe in the queue for the decoder; anything before it is of no use.
+    private async Task RunAtKeyframeAsync(CancellationToken stop)
+    {
+        try
+        {
+            var frames = _session.Frames.Reader;
+            while (await frames.WaitToReadAsync(stop))
+            {
+                // Released while this continuation was waiting for the UI thread.
+                stop.ThrowIfCancellationRequested();
+                if (!frames.TryPeek(out var frame))
+                {
+                    continue;
+                }
+
+                if (!frame.Keyframe)
+                {
+                    frames.TryRead(out _);
+                    continue;
+                }
+
+                Run(_hello.Video.SequenceHeader(frame.AccessUnit.Span));
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Released.
+        }
+        catch (Exception ex)
+        {
+            // Nothing awaits this task, so the failure is reported here.
+            GaveUp?.Invoke($"Playback failed: {ex.Message}");
+        }
+    }
+
+    private void Run(byte[] sequenceHeader)
     {
         var run = new DecoderRun(
             _session.Frames,
             _session.Audio,
             _hello,
+            sequenceHeader,
             () => Interlocked.Increment(ref _fed),
             lag =>
             {
@@ -108,6 +159,8 @@ internal sealed class VideoPlayback : IDisposable
 
     private void Release()
     {
+        _awaitingKeyframe?.Cancel();
+        _awaitingKeyframe = null;
         var run = _run;
         _run = null;
         _element.SetMediaPlayer(null);

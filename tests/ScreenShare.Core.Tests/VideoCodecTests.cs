@@ -38,6 +38,26 @@ public class VideoCodecTests
     }
 
     [Fact]
+    public void H265_SequenceHeader_IsTheThreeParameterSetsOfTheKeyframe()
+    {
+        // 4-byte and 3-byte start codes, then a slice that must be left out.
+        byte[] unit = [0, 0, 0, 1, 64, 1, 7, 0, 0, 0, 1, 66, 1, 8, 0, 0, 1, 68, 1, 9, .. H265Unit(19)];
+
+        Assert.Equal(
+            new byte[] { 0, 0, 0, 1, 64, 1, 7, 0, 0, 0, 1, 66, 1, 8, 0, 0, 0, 1, 68, 1, 9 },
+            VideoCodec.H265.SequenceHeader(unit));
+    }
+
+    [Fact]
+    public void SequenceHeader_IsEmpty_WithoutParameterSetsOrForH264()
+    {
+        Assert.Empty(VideoCodec.H265.SequenceHeader(H265Unit(19)));
+        Assert.Empty(VideoCodec.H264.SequenceHeader([0, 0, 0, 1, 0x67, 1]));
+        Assert.True(VideoCodec.H265.NeedsSequenceHeader);
+        Assert.False(VideoCodec.H264.NeedsSequenceHeader);
+    }
+
+    [Fact]
     public void ATruncatedStartCode_IsNotAKeyframe()
     {
         Assert.False(VideoCodec.H265.IsKeyframe([0, 0, 1]));

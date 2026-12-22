@@ -26,7 +26,9 @@ internal sealed class DecoderRun : IDisposable
     private readonly MediaSource _source;
     private int _playing;
 
-    public DecoderRun(FrameQueue frames, AudioQueue audio, HelloMessage hello, Action onSample, Action<TimeSpan> onRendered)
+    public DecoderRun(
+        FrameQueue frames, AudioQueue audio, HelloMessage hello, byte[] sequenceHeader,
+        Action onSample, Action<TimeSpan> onRendered)
     {
         _frames = frames;
         _audio = audio;
@@ -36,7 +38,7 @@ internal sealed class DecoderRun : IDisposable
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
 
-        var video = VideoDecoders.Describe(hello.Video);
+        var video = VideoDecoders.Describe(hello.Video, sequenceHeader);
         video.Width = (uint)hello.Width;
         video.Height = (uint)hello.Height;
         video.FrameRate.Numerator = (uint)hello.Fps;
