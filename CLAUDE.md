@@ -55,6 +55,13 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
     - 1b probe (on `debug`), if neither is whole - play the recording without a phone with G5 input; RealTimePlayback on and off; level 1 and 4.1
     - 2 decode path - whole with RealTimePlayback on = MediaStreamSource kept in the new pipeline; whole only with it off = G8 fails, build an own decode path (Media Foundation HEVC decoder or D3D11 video decoding, probe both), H.264 moves too; never whole = stop, record findings here
     - 3 build G1 to G9
+  - Audit of current main (2026-12-23, source read; tests searched, not read in full; nothing run)
+    - H.264 only - DecoderRun (CreateH264), FrameQueue and DecoderGate (type 5), StatsReport label, HelloMessage (no codec), PROTOCOL.md, smoke.ps1 (`^H\.264` stats match), Core tests (type 5 samples)
+    - Failure never shown, any codec - MainWindow drops the Ended error; the GaveUp text is overwritten by ShowWaiting when the session ends; rewrite session end reporting (G9)
+    - Reasons cannot be sent - Outbox.CloseAsync takes a frame type only; ReceiverServer busy Reject writes an empty payload
+    - Refusal before consent - no path to the window: ConsentRequested is the only event before the end
+    - Queue created before Hello - ReceiverSession builds FrameQueue in its constructor and again for audio; build it once, after Hello, with the codec
+    - Codec independent, no change - TLS, plaintext, pairing, DNS-SD, audio path and timeline, input, frame size cap, window sizing code
   - Tests - Core: G1 to G4 and G6 for both codecs, Hello v2 and invalid forms, each Reject and Bye reason
   - CI - H.264 smoke with Hello v2; `h265` gets Reject 4 (windows-latest has no HEVC decoder); G5, G7, G8 are device checks only
   - Accept when - G7 and G8 hold at 540x1200, 864x1920 and 1920x864 on the user's PC, with and without audio, 30 and 60 fps; not met = M16 does not ship; no size cap or codec switch as a workaround
