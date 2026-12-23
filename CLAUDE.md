@@ -5,7 +5,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15 done; M13 (keyboard) planned only
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15 done; M13 (keyboard) and M16 (HEVC) planned only
 - Untested - M9 (60 fps and custom sizes), M10, M11 and M15 (Opus) on devices; no .NET SDK in the authoring sandbox, CI is the only runner
 - Next - check M9 to M11 and M15 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
@@ -23,6 +23,20 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 - [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
+- [ ] M16 HEVC video (plan only) - H.265 Main as a second video codec, chosen on the phone, used only if this PC can decode it; phone side is 1414 M16
+  - Why negotiate - a PC without M16 ignores unknown Hello fields and scans for H.264 IDR (type 5), which HEVC never matches: black screen, no error
+  - PROTOCOL.md (edit in both repos with the code) - Hello optional `videoCodecs`, array of 1 to 8 strings, must contain `"h264"`, unknown names ignored, absent = `["h264"]`; Accept payload empty = H.264, `hevc` (UTF-8) = HEVC, only if offered; HEVC = Annex B, one access unit per Video frame, VPS + SPS + PPS before every IRAP, no B-frames, Main profile; old phone or old PC = H.264
+  - Decoder check - CodecQuery.FindAllAsync (Video, Decoder, CodecSubtypes.VideoFormatHevc) in App, at start; Core gets the answer injected (no WinRT in Core); absent = answer H.264, window says HEVC Video Extensions are missing
+  - Size check - answer HEVC only for width 48 to 4096 and height 48 to 2304 (limits of the system HEVC decoder); else H.264; a tall portrait picture above 2304 therefore stays H.264
+  - Level and tier - the system decoder documents profiles (Main, Main Still, Main10) but no level or tier; no level check on the PC; verify High tier and level 5+ on devices
+  - Codec choice - decided in ReceiverSession after Hello and before ConsentRequested; exposed as session.Codec; FrameQueue gets it there; Accept carries it
+  - Keyframes - HEVC NAL type = (first byte >> 1) & 0x3F; IRAP = 16 to 21; FrameQueue.ContainsIdr takes the codec (also used by DecoderGate)
+  - Playback - DecoderRun uses VideoEncodingProperties.CreateHevc() for HEVC; MFVideoFormat_HEVC expects Annex B with in-band parameter sets; verify MediaStreamSource accepts it
+  - Failure - GaveUp in an HEVC session = say so, and answer H.264 for the rest of this app run
+  - Stats panel - codec name instead of the fixed "H.264"
+  - Tests - Core: NAL types for both codecs (H.264 bytes unchanged), `videoCodecs` parsing and invalid forms, Accept payload for each case, queue drop and IRAP recovery
+  - Smoke - offer `["hevc","h264"]`, read Accept, send clip.h264 or a new clip.h265 (ffmpeg testsrc with access unit delimiters, type 35) to match, log the choice; windows-latest is Server, which has no system HEVC decoder, so CI proves negotiation and fallback, not HEVC decoding
+  - Device check - HEVC plays with audio and without; 30 and 60 fps; portrait and landscape; PC without the extension falls back; new phone with old PC and old phone with new PC
 
 ## Rules
 
