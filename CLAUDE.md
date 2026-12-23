@@ -25,16 +25,22 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
 - [ ] M16 HEVC video (plan only) - H.265 Main as a second video codec, chosen on the phone; HEVC chosen = HEVC plays or an error says why; never H.264 instead; phone side is 1414 M16
   - Rewrite - start from current main, do not restore the reverted M16 code; rewrite each touched part whole around one codec type; no default codec arguments, no old-peer paths; update both apps together
-  - Step 0, tiling (before any other M16 code) - find why large HEVC pictures were cut off
-    - Seen in reverted builds - 540x1200 clean; clean up to about 704x1566; 864x1920 showed only the left part (to about x=480), rest black, flicker on changes; still so after the phone joined split encoder buffers; cause unknown
-    - Not proven - that the stream was tiled, or that the PC is at fault
-    - Real stream - record 864x1920 with 1414 pre-release `debug-59` (raw encoder buffers, pts and flags to Downloads; a current H.264-only PC build can accept the session); convert to .h265; decode with ffmpeg; read tiles_enabled_flag, num_tile_columns_minus1, slices per buffer (ffmpeg -bsf:v trace_headers)
-    - Test clips - kvazaar v2.3.2, `--gop 0 --period 30 --aud`, 30 fps: untiled, `--tiles 2x1`, `--tiles 2x1 --slices tiles`; sizes 540x1200, 864x1920, 1920x864; `-DBUILD_TESTS=OFF`, target `kvazaar-bin`
-    - PC player - on `debug`: play a .h265 file through MediaStreamSource without a phone, with subtype HEVC (one picture per sample) and HEVC_ES (partial pictures allowed); log GPU, driver, HEVC extension version
-    - DXVA - Microsoft guarantees it only up to 1920x1088; above that hardware or software by GPU; compare 864x1920 with 1920x864 (does not alone explain 704x1566 being clean)
-    - Verdict - ffmpeg shows the recording cut = phone side; ffmpeg whole and PC cut = PC decode path; untiled clips pass and tiled fail = decoder and tiles
-    - Result - write it here; keep one input subtype, delete the other
+  - Step 0, tiling (before any other M16 code)
+    - Seen in reverted builds - 540x1200 clean; 864x1920 showed only the left part (to about x=480)
+    - Recording (2026-12-23, Xiaomi M2102J20SG, SM8150, `debug-59`, 864x1920 60 fps 12 Mbit/s) - ffmpeg decodes 587 whole pictures, no errors: phone picture is good
+    - Stream - Main, 2 tile columns (480 + 384 px), one slice per tile, both in one encoder buffer; VPS + SPS + PPS in every IDR; no B-frames, no reordering
+    - Cut edge = first tile width: the PC showed the first tile or slice only
+    - Suspect, not proven - VPS and SPS say level 1, which allows 1 tile column (level 4.1, the right one for this stream, allows 5)
+    - Test - play the recording in Windows Media Player as two MP4s, as recorded and with level 4.1 (ffmpeg `-bsf:v hevc_metadata=level=4.1`); MP4 is not the app's Annex B input, so confirm the result through MediaStreamSource
+    - Verdict - only the patched file is whole = level is the cause, the phone must send the right level; both cut = PC decoder or GPU driver and tiles; both whole = the app's MediaStreamSource input
     - Exit - whole picture, no seam or block artifacts, at 540x1200, 864x1920 and 1920x864 on the user's PC; not met = M16 does not ship; no size cap or codec switch as a workaround
+  - PC review against the recording (2026-12-23, current main)
+    - Encryption, pairing, plaintext, input - work on frames, not on codec; largest frame 105 KB of 8 MiB; no change
+    - A/V sync - PlaybackTimeline and AudioQueue use ptsUs only; no change
+    - FrameQueue and DecoderGate - look for H.264 type 5 only: HEVC is never queued, one keyframe request, black screen, and audio stays refused; take the codec
+    - Window and input mapping - use Hello size, equal to the SPS size here; no change beyond the 2304 height check; a picture taller than the screen still cannot resize (existing gotcha)
+    - Recovery - every IDR carries parameter sets, so a new decoder can start at any; a cut picture raises no MediaFailed, so only the step 0 test catches it
+    - Latency - use subtype HEVC (matches one picture per buffer); HEVC_ES may hold a picture until the next one starts (not verified)
   - PROTOCOL.md v2 (edit in both repos with the code)
     - Hello - `proto` 2; `videoCodec` required, `h264` or `h265`; `input` and `audio.codec` (when `audio` is present) required; another proto = Reject
     - Accept - empty, unchanged
@@ -45,7 +51,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
   - Size check - `h265` needs width 48 to 4096 and height 48 to 2304 (system decoder limits); else Reject 5 before consent, window shows the size and the limit
   - Level and tier - the system decoder documents profiles (Main, Main Still, Main10), no level or tier; no level check on the PC; verify High tier and level 5+ on devices
   - Keyframes - HEVC NAL type = (first byte >> 1) & 0x3F; IRAP = 16 to 21; codec decides in FrameQueue and DecoderGate
-  - Playback - DecoderRun: CreateHevc(), ProfileId Main, subtype from step 0
+  - Playback - DecoderRun: CreateHevc(), ProfileId Main, subtype HEVC
   - Failure - restarts within RestartBudget as now; GaveUp = Bye 1, window says HEVC decoding failed
   - Stats panel - codec name instead of the fixed "H.264"
   - Tests - Core: NAL types for both codecs, Hello v2 and every invalid form, each Reject and Bye reason, queue drop and IRAP recovery
