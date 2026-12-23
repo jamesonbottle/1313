@@ -23,44 +23,38 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 - [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
-- [ ] M16 HEVC video (plan only) - H.265 Main as a second video codec, chosen on the phone; HEVC chosen = HEVC plays or an error says why; never H.264 instead; phone side is 1414 M16
-  - Rewrite - start from current main, do not restore the reverted M16 code; rewrite each touched part whole around one codec type; no default codec arguments, no old-peer paths; update both apps together
-  - Step 0, tiling (before any other M16 code)
-    - Seen in reverted builds - 540x1200 clean; 864x1920 showed only the left part (to about x=480)
-    - Recording (2026-12-23, Xiaomi M2102J20SG, SM8150, `debug-59`, 864x1920 60 fps 12 Mbit/s) - ffmpeg decodes 587 whole pictures, no errors: phone picture is good
-    - Stream - Main, 2 tile columns (480 + 384 px), one slice per tile, both in one encoder buffer; VPS + SPS + PPS in every IDR; no B-frames, no reordering
-    - Cut edge = first tile width: the PC showed the first tile or slice only
-    - MP4 test (user, 2026-12-23) - Windows Media Player shows the recording whole, both as recorded (level 1) and as level 4.1: this PC decodes the tiles; the level label is not the cause on that path
-    - Left - how the app feeds the decoder: MediaStreamSource with Annex B, RealTimePlayback (set in every reverted build; low-latency mode is the main suspect, not proven)
-    - Tiles stay - no documented Android switch turns them off; the PC plays them
-    - Latency rule - the fix adds no delay: no frames held by the decoder, glass-to-glass delay (camera on both screens showing a running timer) no higher than H.264 at the same size and fps
-    - Probe (on `debug`) - play the recording without a phone through DecoderRun's setup, one change at a time: RealTimePlayback on and off; subtype HEVC and HEVC_ES; level 1 and 4.1
-    - Fix, cause in the input format - change DecoderRun to the format that plays whole
-    - Fix, cause is RealTimePlayback - turning it off adds delay, so not accepted as the fix; rewrite playback as an own decode path (Media Foundation HEVC decoder or D3D11 video decoding, pick after probing each with the recording); H.264 moves to the same path, the MediaStreamSource path is deleted
-    - Exit - whole picture, no seam or block artifacts, at 540x1200, 864x1920 and 1920x864 on the user's PC, latency rule met; not met = M16 does not ship; no size cap or codec switch as a workaround
-  - PC review against the recording (2026-12-23, current main)
-    - Encryption, pairing, plaintext, input - work on frames, not on codec; largest frame 105 KB of 8 MiB; no change
-    - A/V sync - PlaybackTimeline and AudioQueue use ptsUs only; no change
-    - FrameQueue and DecoderGate - look for H.264 type 5 only: HEVC is never queued, one keyframe request, black screen, and audio stays refused; take the codec
-    - Window and input mapping - use Hello size, equal to the SPS size here; no change beyond the 2304 height check; a picture taller than the screen still cannot resize (existing gotcha)
-    - Recovery - every IDR carries parameter sets, so a new decoder can start at any; a cut picture raises no MediaFailed, so only the step 0 test catches it
-    - Latency - subtype HEVC matches one picture per buffer; HEVC_ES may hold a picture until the next one starts (not verified)
-  - PROTOCOL.md v2 (edit in both repos with the code)
-    - Hello - `proto` 2; `videoCodec` required, `h264` or `h265`; `input` and `audio.codec` (when `audio` is present) required; another proto = Reject
-    - Accept - empty, unchanged
-    - Reject - payload u8 reason: 1 denied, 2 busy, 3 protocol version, 4 no HEVC decoder, 5 size not decodable
-    - Bye - payload u8 reason: 0 normal, 1 decoder failed
-    - HEVC video - Annex B, one whole picture per Video frame, VPS + SPS + PPS before every IRAP, no B-frames, Main profile
-  - Decoder check - CodecQuery.FindAllAsync (Video, Decoder, CodecSubtypes.VideoFormatHevc) in App, at start; Core gets the answer injected (no WinRT in Core); absent = Reject 4 before consent, window says HEVC Video Extensions are missing
-  - Size check - `h265` needs width 48 to 4096 and height 48 to 2304 (system decoder limits); else Reject 5 before consent, window shows the size and the limit
-  - Level and tier - the system decoder documents profiles (Main, Main Still, Main10), no level or tier; no level check on the PC; verify High tier and level 5+ on devices
-  - Keyframes - HEVC NAL type = (first byte >> 1) & 0x3F; IRAP = 16 to 21; codec decides in FrameQueue and DecoderGate
-  - Playback - DecoderRun: CreateHevc(), ProfileId Main, subtype and decode path from step 0
-  - Failure - restarts within RestartBudget as now; GaveUp = Bye 1, window says HEVC decoding failed
-  - Stats panel - codec name instead of the fixed "H.264"
-  - Tests - Core: NAL types for both codecs, Hello v2 and every invalid form, each Reject and Bye reason, queue drop and IRAP recovery
-  - Smoke - H.264 clip plays with Hello v2; windows-latest is Server with no system HEVC decoder, so `h265` must get Reject 4; CI does not test HEVC decoding or tiling
-  - Device check - step 0 sizes from the phone; with and without audio; 30 and 60 fps; PC without the extension rejects with a message on both sides
+- [ ] M16 native HEVC video (plan only) - H.265 Main as an equal second codec, chosen on the phone; phone side is 1414 M16
+  - Build rule - new video pipeline designed for two codecs, H.264 on the same path; not branches added to the current one; replaced files deleted; start from current main, no reverted M16 code; no default codec arguments, no old-peer paths
+  - Goals
+    - G1 codec model - one Core type per codec (wire name, label, NAL header type, random access test: H.264 type 5; HEVC (first byte >> 1) & 0x3F in 16 to 21); no codec constant anywhere else
+    - G2 video format - one Core value from Hello (codec, width, height, fps), validated once; decoder setup, window, click mapping and stats read it
+    - G3 access units - each Video frame parsed once on arrival into pts, bytes, random access flag
+    - G4 frame queue and decoder gate - rewritten on G3, no byte scanning of their own; start and recover at a random access unit of either codec; audio admitted once video starts
+    - G5 decoder input - HEVC: subtype HEVC (not HEVC_ES), Annex B, one whole picture per sample, ProfileId Main, parameter sets in-band
+    - G6 window sizing and click mapping - built from G2; HEVC limits 48 to 4096 wide, 48 to 2304 high checked before consent and before the window changes; no other behaviour change
+    - G7 whole picture - tiled streams shown complete, no seam or block artifacts
+    - G8 latency - no frames held by the decoder; glass-to-glass delay (camera on both screens showing a running timer) no higher than H.264 at the same size and fps
+    - G9 failures visible - HEVC chosen = HEVC plays or both screens say why; never H.264 instead
+  - Protocol v2 (PROTOCOL.md, both repos, with the code)
+    - Hello - `proto` 2; `videoCodec` required, `h264` or `h265`; `input` and `audio.codec` (when `audio` is present) required
+    - Accept - empty
+    - Reject - u8 reason: 1 denied, 2 busy, 3 protocol version, 4 no HEVC decoder, 5 size not decodable
+    - Bye - u8 reason: 0 normal, 1 decoder failed
+    - HEVC video - Main profile, Annex B, one whole picture per Video frame, VPS + SPS + PPS before every IRAP, no B-frames
+  - Decoder presence - CodecQuery.FindAllAsync (Video, Decoder, CodecSubtypes.VideoFormatHevc) in App at start, injected into Core; absent = Reject 4
+  - Failure - restarts within RestartBudget; budget spent = Bye 1
+  - Stats panel - codec label from G1
+  - Evidence (2026-12-23)
+    - Recording - SM8150, 864x1920 60 fps 12 Mbit/s: 587 whole pictures in ffmpeg; 2 tile columns (480 + 384), one slice per tile, both in one buffer
+    - Media Player - shows it whole from MP4, at level 1 and 4.1: this PC decodes the tiles
+    - Reverted builds - showed the first tile only; subtype HEVC was one of the inputs they tried, so G5 alone does not meet G7
+  - Order
+    - 1 probe (on `debug`) - play the recording without a phone with G5 input; RealTimePlayback on and off; level 1 and 4.1
+    - 2 decode path - whole with RealTimePlayback on = MediaStreamSource kept in the new pipeline; whole only with it off = G8 fails, build an own decode path (Media Foundation HEVC decoder or D3D11 video decoding, probe both), H.264 moves too; never whole = stop, record findings here
+    - 3 build G1 to G9
+  - Tests - Core: G1 to G4 and G6 for both codecs, Hello v2 and invalid forms, each Reject and Bye reason
+  - CI - H.264 smoke with Hello v2; `h265` gets Reject 4 (windows-latest has no HEVC decoder); G5, G7, G8 are device checks only
+  - Accept when - G7 and G8 hold at 540x1200, 864x1920 and 1920x864 on the user's PC, with and without audio, 30 and 60 fps; not met = M16 does not ship; no size cap or codec switch as a workaround
 
 ## Rules
 
