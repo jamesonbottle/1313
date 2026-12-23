@@ -47,9 +47,12 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
   - Evidence (2026-12-23)
     - Recording - SM8150, 864x1920 60 fps 12 Mbit/s: 587 whole pictures in ffmpeg; 2 tile columns (480 + 384), one slice per tile, both in one buffer
     - Media Player - shows it whole from MP4, at level 1 and 4.1: this PC decodes the tiles
-    - Reverted builds - showed the first tile only; subtype HEVC was one of the inputs they tried, so G5 alone does not meet G7
+    - Reverted builds by input (release tags, commit times) - build-66 (f0a9690) subtype HEVC, in-band parameter sets; build-67 (d20221b) HEVC plus sequence header; build-68 (d203422) and build-73 (fbf4089) HEVC_ES; all with RealTimePlayback
+    - Cut picture - recorded only in device checks made after build-68 and build-73 (HEVC_ES); installed build numbers not recorded
+    - build-66 and build-67 - no device result recorded; why they were replaced is not recorded
   - Order
-    - 1 probe (on `debug`) - play the recording without a phone with G5 input; RealTimePlayback on and off; level 1 and 4.1
+    - 1 probe, no new code - PC release build-66, then build-67, with phone `debug-59`, H.265, 864x1920; record what each shows
+    - 1b probe (on `debug`), if neither is whole - play the recording without a phone with G5 input; RealTimePlayback on and off; level 1 and 4.1
     - 2 decode path - whole with RealTimePlayback on = MediaStreamSource kept in the new pipeline; whole only with it off = G8 fails, build an own decode path (Media Foundation HEVC decoder or D3D11 video decoding, probe both), H.264 moves too; never whole = stop, record findings here
     - 3 build G1 to G9
   - Tests - Core: G1 to G4 and G6 for both codecs, Hello v2 and invalid forms, each Reject and Bye reason
