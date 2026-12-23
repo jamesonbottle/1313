@@ -23,20 +23,34 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 - [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
-- [ ] M16 HEVC video (plan only) - H.265 Main as a second video codec, chosen on the phone, used only if this PC can decode it; phone side is 1414 M16
-  - Why negotiate - a PC without M16 ignores unknown Hello fields and scans for H.264 IDR (type 5), which HEVC never matches: black screen, no error
-  - PROTOCOL.md (edit in both repos with the code) - Hello optional `videoCodecs`, array of 1 to 8 strings, must contain `"h264"`, unknown names ignored, absent = `["h264"]`; Accept payload empty = H.264, `hevc` (UTF-8) = HEVC, only if offered; HEVC = Annex B, one access unit per Video frame, VPS + SPS + PPS before every IRAP, no B-frames, Main profile; old phone or old PC = H.264
-  - Decoder check - CodecQuery.FindAllAsync (Video, Decoder, CodecSubtypes.VideoFormatHevc) in App, at start; Core gets the answer injected (no WinRT in Core); absent = answer H.264, window says HEVC Video Extensions are missing
-  - Size check - answer HEVC only for width 48 to 4096 and height 48 to 2304 (limits of the system HEVC decoder); else H.264; a tall portrait picture above 2304 therefore stays H.264
-  - Level and tier - the system decoder documents profiles (Main, Main Still, Main10) but no level or tier; no level check on the PC; verify High tier and level 5+ on devices
-  - Codec choice - decided in ReceiverSession after Hello and before ConsentRequested; exposed as session.Codec; FrameQueue gets it there; Accept carries it
-  - Keyframes - HEVC NAL type = (first byte >> 1) & 0x3F; IRAP = 16 to 21; FrameQueue.ContainsIdr takes the codec (also used by DecoderGate)
-  - Playback - DecoderRun uses VideoEncodingProperties.CreateHevc() for HEVC; MFVideoFormat_HEVC expects Annex B with in-band parameter sets; verify MediaStreamSource accepts it
-  - Failure - GaveUp in an HEVC session = say so, and answer H.264 for the rest of this app run
+- [ ] M16 HEVC video (plan only) - H.265 Main as a second video codec, chosen on the phone; HEVC chosen = HEVC plays or an error says why; never H.264 instead; phone side is 1414 M16
+  - Rewrite - start from current main, do not restore the reverted M16 code; rewrite each touched part whole around one codec type; no default codec arguments, no old-peer paths; update both apps together
+  - Step 0, tiling (before any other M16 code) - find why large HEVC pictures were cut off
+    - Seen in reverted builds - 540x1200 clean; clean up to about 704x1566; 864x1920 showed only the left part (to about x=480), rest black, flicker on changes; still so after the phone joined split encoder buffers; cause unknown
+    - Not proven - that the stream was tiled, or that the PC is at fault
+    - Real stream - record 864x1920 with 1414 pre-release `debug-59` (raw encoder buffers, pts and flags to Downloads; a current H.264-only PC build can accept the session); convert to .h265; decode with ffmpeg; read tiles_enabled_flag, num_tile_columns_minus1, slices per buffer (ffmpeg -bsf:v trace_headers)
+    - Test clips - kvazaar v2.3.2, `--gop 0 --period 30 --aud`, 30 fps: untiled, `--tiles 2x1`, `--tiles 2x1 --slices tiles`; sizes 540x1200, 864x1920, 1920x864; `-DBUILD_TESTS=OFF`, target `kvazaar-bin`
+    - PC player - on `debug`: play a .h265 file through MediaStreamSource without a phone, with subtype HEVC (one picture per sample) and HEVC_ES (partial pictures allowed); log GPU, driver, HEVC extension version
+    - DXVA - Microsoft guarantees it only up to 1920x1088; above that hardware or software by GPU; compare 864x1920 with 1920x864 (does not alone explain 704x1566 being clean)
+    - Verdict - ffmpeg shows the recording cut = phone side; ffmpeg whole and PC cut = PC decode path; untiled clips pass and tiled fail = decoder and tiles
+    - Result - write it here; keep one input subtype, delete the other
+    - Exit - whole picture, no seam or block artifacts, at 540x1200, 864x1920 and 1920x864 on the user's PC; not met = M16 does not ship; no size cap or codec switch as a workaround
+  - PROTOCOL.md v2 (edit in both repos with the code)
+    - Hello - `proto` 2; `videoCodec` required, `h264` or `h265`; `input` and `audio.codec` (when `audio` is present) required; another proto = Reject
+    - Accept - empty, unchanged
+    - Reject - payload u8 reason: 1 denied, 2 busy, 3 protocol version, 4 no HEVC decoder, 5 size not decodable
+    - Bye - payload u8 reason: 0 normal, 1 decoder failed
+    - HEVC video - Annex B, one whole picture per Video frame, VPS + SPS + PPS before every IRAP, no B-frames, Main profile
+  - Decoder check - CodecQuery.FindAllAsync (Video, Decoder, CodecSubtypes.VideoFormatHevc) in App, at start; Core gets the answer injected (no WinRT in Core); absent = Reject 4 before consent, window says HEVC Video Extensions are missing
+  - Size check - `h265` needs width 48 to 4096 and height 48 to 2304 (system decoder limits); else Reject 5 before consent, window shows the size and the limit
+  - Level and tier - the system decoder documents profiles (Main, Main Still, Main10), no level or tier; no level check on the PC; verify High tier and level 5+ on devices
+  - Keyframes - HEVC NAL type = (first byte >> 1) & 0x3F; IRAP = 16 to 21; codec decides in FrameQueue and DecoderGate
+  - Playback - DecoderRun: CreateHevc(), ProfileId Main, subtype from step 0
+  - Failure - restarts within RestartBudget as now; GaveUp = Bye 1, window says HEVC decoding failed
   - Stats panel - codec name instead of the fixed "H.264"
-  - Tests - Core: NAL types for both codecs (H.264 bytes unchanged), `videoCodecs` parsing and invalid forms, Accept payload for each case, queue drop and IRAP recovery
-  - Smoke - offer `["hevc","h264"]`, read Accept, send clip.h264 or a new clip.h265 (ffmpeg testsrc with access unit delimiters, type 35) to match, log the choice; windows-latest is Server, which has no system HEVC decoder, so CI proves negotiation and fallback, not HEVC decoding
-  - Device check - HEVC plays with audio and without; 30 and 60 fps; portrait and landscape; PC without the extension falls back; new phone with old PC and old phone with new PC
+  - Tests - Core: NAL types for both codecs, Hello v2 and every invalid form, each Reject and Bye reason, queue drop and IRAP recovery
+  - Smoke - H.264 clip plays with Hello v2; windows-latest is Server with no system HEVC decoder, so `h265` must get Reject 4; CI does not test HEVC decoding or tiling
+  - Device check - step 0 sizes from the phone; with and without audio; 30 and 60 fps; PC without the extension rejects with a message on both sides
 
 ## Rules
 
