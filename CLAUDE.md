@@ -5,7 +5,7 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 
 ## Status (update every session)
 
-- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15 done; M13 (keyboard) planned only
+- State - M1 to M8 done and checked on devices (user check 2026-12-22); M9, M10, M11, M12, M15 done; M13 (keyboard) and M16 (HEVC) planned only
 - Untested - M9 (60 fps and custom sizes), M10, M11 and M15 (Opus) on devices; no .NET SDK in the authoring sandbox, CI is the only runner
 - Next - check M9 to M11 and M15 on devices
 - [x] M1 Protocol - FrameType, Frame, FrameCodec, HelloMessage, VideoSample, PairingCode, FrameQueue + tests green (CI; pairing vectors also match the Android repo's Kotlin tests)
@@ -23,6 +23,21 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 - [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
+- [ ] M16 HEVC video (plan only) - H.265 as a choice beside H.264, which stays the default and the fallback; phone side is 1414 M16
+  - Order - last, on top of the working app: after the open device checks and M13
+  - Unchanged - with HEVC not chosen, both apps send the same bytes as today
+  - Protocol - Hello optional `hevc` (bool, absent = false: phone wants HEVC and can encode it at this size and fps); Accept payload empty = H.264, one byte 01 = HEVC, 01 only if `hevc` was true; any other payload = protocol error; `proto` stays 1; a Video frame stays one access unit, HEVC with VPS, SPS and PPS before every keyframe; change both PROTOCOL.md copies
+  - Old and new apps - old PC ignores `hevc` and sends an empty Accept; old phone never sends `hevc`; both pairs stream H.264
+  - Decoder - optional Windows codec pack, not on every device; App asks CodecQuery (CodecSubtypes.VideoFormatHevc) at launch and passes a Func<bool> through ReceiverHost, ReceiverServer and ReceiverSession (Core stays free of WinRT); false = empty Accept
+  - Unverified, try first - MediaStreamSource with VideoEncodingProperties.CreateHevc taking Annex B with in-band parameter sets (the Media Foundation decoder documents that input; the WinRT path does not)
+  - Failing decoder - an HEVC session that ends through VideoPlayback.GaveUp turns HEVC off until the app restarts; the message says to reconnect
+  - Timing - set the codec before ConsentRequested is raised: MainWindow starts playback from session.Frames right after Allow
+  - NAL - new Playback/NalUnits.cs is the one reader of NAL headers and replaces FrameQueue.ContainsIdr; HEVC type = (byte >> 1) & 0x3F, keyframe = 16 to 21; FrameQueue and DecoderGate take the codec; the H.264 check never matches HEVC, so every frame would be dropped without an error
+  - Changes - new Protocol/VideoCodec.cs; HelloMessage, ReceiverSession, ReceiverServer, ReceiverHost, App.xaml.cs, DecoderRun; StatsSample, StatsReport, StatsPanel (text says H.264 now); README; Decisions and Files here
+  - Tests - HEVC byte vectors in FrameQueueTests and DecoderGateTests; `hevc` in HelloMessageTests; offer x decoder in ReceiverServerTests; StatsReportTests
+  - CI - `smoke.ps1 -Hevc` with tests/smoke/clip.h265 (libx265 with aud=1, bframes=0, keyint=30, open-gop=0, repeat-headers=1; split at NAL 35); read the Accept length (assumed 0 now), send the clip the PC asked for and log which; `*.h265 binary` in .gitattributes; a fourth smoke step in ci.yml
+  - CI limit - HEVC decoding is proven only if the log shows the runner answered HEVC
+  - Device checks - PC with and without the decoder; automatic and typed sizes; 60 fps; rotation; still screen; control; render lag against H.264; old app with new, both ways
 
 ## Rules
 
