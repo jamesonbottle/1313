@@ -3,7 +3,6 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
 using Windows.Media.Core;
-using Windows.Media.MediaProperties;
 using Windows.Media.Playback;
 
 namespace ScreenShare.App.Playback;
@@ -14,15 +13,16 @@ namespace ScreenShare.App.Playback;
 internal sealed class DecoderRun : IDisposable
 {
     private readonly FrameQueue _frames;
+    private readonly AudioQueue _audio;
     private readonly Action _onSample;
     private readonly Action<TimeSpan> _onRendered;
-    private readonly AudioQueue _audio;
     private readonly DecoderGate _gate;
-    private readonly TimeSpan _audioDuration;
-    private readonly bool _hasAudio;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource _stop = new();
+    private readonly string _codec;
+    private readonly bool _hasAudio;
     private readonly TimeSpan _frameDuration;
+    private readonly TimeSpan _audioDuration;
     private readonly MediaSource _source;
     private int _playing;
 
@@ -30,19 +30,14 @@ internal sealed class DecoderRun : IDisposable
     {
         _frames = frames;
         _audio = audio;
-        _hasAudio = hello.Audio is not null;
-        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline());
         _onSample = onSample;
         _onRendered = onRendered;
-        _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
+        _codec = hello.Video.Codec.Label;
+        _hasAudio = hello.Audio is not null;
+        _gate = new DecoderGate(_hasAudio ? new PlaybackTimeline() : null);
+        _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Video.Fps);
 
-        var video = VideoEncodingProperties.CreateH264();
-        video.Width = (uint)hello.Width;
-        video.Height = (uint)hello.Height;
-        video.FrameRate.Numerator = (uint)hello.Fps;
-        video.FrameRate.Denominator = 1;
-
-        var stream = new MediaStreamSource(new VideoStreamDescriptor(video))
+        var stream = new MediaStreamSource(StreamDescriptors.Video(hello.Video))
         {
             IsLive = true,
             BufferTime = TimeSpan.Zero,
@@ -50,7 +45,7 @@ internal sealed class DecoderRun : IDisposable
         };
         if (hello.Audio is { } sound)
         {
-            stream.AddStreamDescriptor(new AudioStreamDescriptor(Describe(sound)));
+            stream.AddStreamDescriptor(StreamDescriptors.Audio(sound));
             _audioDuration = TimeSpan.FromSeconds((double)sound.SamplesPerFrame / sound.SampleRate);
         }
 
@@ -60,7 +55,7 @@ internal sealed class DecoderRun : IDisposable
 
         _source = MediaSource.CreateFromMediaStreamSource(stream);
         Player = new MediaPlayer { RealTimePlayback = true, AutoPlay = true };
-        Player.MediaFailed += (_, args) => Failed?.Invoke($"Playback failed: {args.Error} {args.ErrorMessage}");
+        Player.MediaFailed += (_, args) => Fail($"{args.Error} {args.ErrorMessage}");
         Player.PlaybackSession.PositionChanged += (session, _) =>
         {
             if (session.Position > TimeSpan.Zero && Interlocked.Exchange(ref _playing, 1) == 0)
@@ -68,22 +63,7 @@ internal sealed class DecoderRun : IDisposable
                 Playing?.Invoke();
             }
         };
-        Player.Source = _source;
     }
-
-    // MFAudioFormat_Opus. The system decoder (Windows 11 24H2) needs no codec data beside rate and channels.
-    private const string OpusSubtype = "{0000704F-0000-0010-8000-00AA00389B71}";
-
-    private static AudioEncodingProperties Describe(AudioFormat sound) => sound.Codec == AudioCodec.Opus
-        ? new AudioEncodingProperties
-        {
-            Subtype = OpusSubtype,
-            SampleRate = (uint)sound.SampleRate,
-            ChannelCount = (uint)sound.Channels,
-            Bitrate = (uint)sound.Bitrate,
-        }
-        : AudioEncodingProperties.CreateAacAdts(
-            (uint)sound.SampleRate, (uint)sound.Channels, (uint)sound.Bitrate);
 
     public MediaPlayer Player { get; }
 
@@ -97,6 +77,9 @@ internal sealed class DecoderRun : IDisposable
 
     public event Action<string>? Failed;
 
+    // Call once the events are subscribed: a decoder can fail as soon as it has its source.
+    public void Start() => Player.Source = _source;
+
     // Cancel first: a pending request must not take another frame from the queue.
     public void Dispose()
     {
@@ -104,6 +87,8 @@ internal sealed class DecoderRun : IDisposable
         Player.Dispose();
         _source.Dispose();
     }
+
+    private void Fail(string detail) => Failed?.Invoke($"Playback failed ({_codec}): {detail}");
 
     private async void OnSampleRequested(MediaStreamSource sender, MediaStreamSourceSampleRequestedEventArgs args)
     {
@@ -113,7 +98,7 @@ internal sealed class DecoderRun : IDisposable
         {
             request.Sample = request.StreamDescriptor is AudioStreamDescriptor
                 ? await NextAudioAsync()
-                : await NextSampleAsync();
+                : await NextVideoAsync();
         }
         catch (OperationCanceledException)
         {
@@ -122,7 +107,7 @@ internal sealed class DecoderRun : IDisposable
         catch (Exception ex)
         {
             // An escaped exception in an async void handler would end the process.
-            Failed?.Invoke($"Playback failed: {ex.Message}");
+            Fail(ex.Message);
         }
         finally
         {
@@ -151,12 +136,12 @@ internal sealed class DecoderRun : IDisposable
     }
 
     // null = the queue is complete, which ends the stream.
-    private async Task<MediaStreamSample?> NextSampleAsync()
+    private async Task<MediaStreamSample?> NextVideoAsync()
     {
         while (await _frames.Reader.WaitToReadAsync(_stop.Token))
         {
             _stop.Token.ThrowIfCancellationRequested();
-            if (!_frames.Reader.TryRead(out var frame))
+            if (!_frames.Reader.TryRead(out var unit))
             {
                 continue;
             }
@@ -164,17 +149,17 @@ internal sealed class DecoderRun : IDisposable
             // Held back until the sound of the same moment is here, so the two play together.
             if (_hasAudio)
             {
-                await _audio.WaitForAsync(frame.PtsUs, _stop.Token);
+                await _audio.WaitForAsync(unit.PtsUs, _stop.Token);
             }
 
-            if (!_gate.TryAdmit(frame, _clock.Elapsed, out var timestamp, out var keyframe))
+            if (!_gate.TryAdmit(unit, _clock.Elapsed, out var timestamp))
             {
                 continue;
             }
 
-            var sample = MediaStreamSample.CreateFromBuffer(frame.AccessUnit.ToArray().AsBuffer(), timestamp);
+            var sample = MediaStreamSample.CreateFromBuffer(unit.Data.ToArray().AsBuffer(), timestamp);
             sample.Duration = _frameDuration;
-            sample.KeyFrame = keyframe;
+            sample.KeyFrame = unit.RandomAccess;
             _onSample();
             return sample;
         }

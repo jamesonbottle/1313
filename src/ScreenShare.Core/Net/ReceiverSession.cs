@@ -1,9 +1,10 @@
 using ScreenShare.Core.Playback;
 using ScreenShare.Core.Protocol;
+using ScreenShare.Core.Video;
 
 namespace ScreenShare.Core.Net;
 
-// One phone connection: Hello, consent, Accept or Reject, then Video and Audio until Bye or close.
+// One phone connection: Hello, then a refusal or the user's consent, then Video and Audio until Bye or close.
 // Attach ConsentRequested and Ended before RunAsync starts. Events fire on thread-pool threads.
 public sealed class ReceiverSession
 {
@@ -12,25 +13,30 @@ public sealed class ReceiverSession
 
     private readonly Stream _stream;
     private readonly byte[]? _certSha256;
+    private readonly IReadOnlySet<VideoCodec> _decoders;
     private readonly CancellationTokenSource _stop = new();
     private readonly Outbox _outbox;
+    private FrameQueue? _frames;
+    private int _byeReason = -1; // the first Stop's
     private int _started;
 
     // certSha256 null = plaintext link: no pairing code, no input control.
-    public ReceiverSession(Stream stream, byte[]? certSha256)
+    // decoders = the codecs this PC can play.
+    public ReceiverSession(Stream stream, byte[]? certSha256, IReadOnlySet<VideoCodec> decoders)
     {
         _stream = stream;
         _certSha256 = certSha256;
+        _decoders = decoders;
         _outbox = new Outbox(stream, _stop.Cancel);
-        Frames = NewFrameQueue(FrameQueue.DefaultCapacity);
     }
 
-    // Replaced once, on a Hello with audio, before ConsentRequested.
-    public FrameQueue Frames { get; private set; }
+    // Exists once Hello is set.
+    public FrameQueue Frames => _frames ?? throw new InvalidOperationException("No Hello has been taken yet.");
 
     // Stays empty when Hello announced no audio.
     public AudioQueue Audio { get; } = new();
 
+    // Set before ConsentRequested; stays null for a Hello that is refused.
     public HelloMessage? Hello { get; private set; }
 
     public bool Accepted { get; private set; }
@@ -52,14 +58,18 @@ public sealed class ReceiverSession
         }
     }
 
-    // Raised once, after Hello. With no subscriber the phone is rejected.
+    // Raised at most once, after Hello. With no subscriber the phone is rejected.
     public event Action<ConsentRequest>? ConsentRequested;
 
-    // Raised once, last. The argument is null for a normal end (Bye, close, Stop, shutdown).
-    public event Action<Exception?>? Ended;
+    // Raised once, last.
+    public event Action<SessionEnd>? Ended;
 
-    // Ends the session: sends Bye if the phone was accepted, then closes.
-    public void Stop() => _stop.Cancel();
+    // Ends the session: sends Bye with the reason if the phone was accepted, then closes.
+    public void Stop(ByeReason reason)
+    {
+        Interlocked.CompareExchange(ref _byeReason, (int)reason, -1);
+        _stop.Cancel();
+    }
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -70,29 +80,35 @@ public sealed class ReceiverSession
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
         var ct = linked.Token;
-        Exception? error = null;
+        SessionEnd end = new SessionEnd.Closed();
         try
         {
-            await RunCoreAsync(ct);
+            end = await RunCoreAsync(ct);
         }
         catch (OperationCanceledException)
         {
-            // Stop or server shutdown: a normal end.
+            // Stop or server shutdown.
         }
         catch (Exception ex)
         {
-            error = ex;
+            end = new SessionEnd.Broken(ex);
         }
         finally
         {
-            // A failed write stops the session; report it as the reason.
-            error ??= _outbox.Error;
+            // A failed write stops the session; it is then the reason.
+            if (end is SessionEnd.Closed && _outbox.Error is { } failed)
+            {
+                end = new SessionEnd.Broken(failed);
+            }
 
             // Queued frames (a final pointer Up, a Reject) go out first, Bye last; a dead link gets nothing.
-            var bye = Accepted && error is null && ct.IsCancellationRequested;
-            await _outbox.CloseAsync(bye ? FrameType.Bye : null, error is null ? ByeTimeout : TimeSpan.Zero);
+            var broken = end is SessionEnd.Broken;
+            Frame? bye = Accepted && !broken && ct.IsCancellationRequested
+                ? new Frame(FrameType.Bye, [(byte)(_byeReason < 0 ? (int)ByeReason.Normal : _byeReason)])
+                : null;
+            await _outbox.CloseAsync(bye, broken ? TimeSpan.Zero : ByeTimeout);
 
-            Frames.Complete();
+            _frames?.Complete();
             Audio.Complete();
             try
             {
@@ -103,30 +119,43 @@ public sealed class ReceiverSession
                 // Closing a broken connection; nothing left to do.
             }
 
-            Ended?.Invoke(error);
+            Ended?.Invoke(end);
         }
     }
 
-    private FrameQueue NewFrameQueue(int capacity)
+    private async Task<SessionEnd> RunCoreAsync(CancellationToken ct)
     {
-        var frames = new FrameQueue(capacity);
+        if (await ReadFirstAsync(ct) is not { } first)
+        {
+            return new SessionEnd.Closed();
+        }
+
+        HelloMessage hello;
+        try
+        {
+            hello = HelloMessage.Parse(first.Payload);
+        }
+        catch (ProtocolVersionException)
+        {
+            return Refuse(RejectReason.ProtocolVersion, null);
+        }
+
+        // Before consent: the user is not asked about a session that could not show anything.
+        var video = hello.Video;
+        if (!_decoders.Contains(video.Codec))
+        {
+            return Refuse(RejectReason.NoH265Decoder, hello);
+        }
+
+        if (!video.Codec.CanDecode(video.Width, video.Height))
+        {
+            return Refuse(RejectReason.SizeNotDecodable, hello);
+        }
+
+        var frames = new FrameQueue(hello.Audio is null ? FrameQueue.DefaultCapacity : FrameQueue.AudioCapacity);
         frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
-        return frames;
-    }
-
-    private async Task RunCoreAsync(CancellationToken ct)
-    {
-        var hello = await ReadHelloAsync(ct);
-        if (hello is null)
-        {
-            return;
-        }
-
+        _frames = frames;
         Hello = hello;
-        if (hello.Audio is not null)
-        {
-            Frames = NewFrameQueue(FrameQueue.AudioCapacity);
-        }
 
         var code = _certSha256 is null ? null : PairingCode.Compute(_certSha256, hello.Nonce);
         var request = new ConsentRequest(hello.Name, code);
@@ -146,28 +175,38 @@ public sealed class ReceiverSession
         if (await Task.WhenAny(request.Decision, read) == read)
         {
             request.Cancel();
-            var early = await read;
-            if (early is not null && early.Value.Type != FrameType.Bye)
+            if (await read is not { } early)
             {
-                throw new InvalidDataException("Phone sent data before Accept.");
+                return new SessionEnd.Closed();
             }
 
-            return;
+            return early.Type == FrameType.Bye
+                ? EndedByPhone(early)
+                : throw new InvalidDataException("Phone sent data before Accept.");
         }
 
         if (!await request.Decision)
         {
-            _outbox.Post(FrameType.Reject);
-            return;
+            PostReject(RejectReason.Denied);
+            return new SessionEnd.Closed();
         }
 
         // Posted before Accepted is set, so no control frame can overtake it.
         _outbox.Post(FrameType.Accept);
         Accepted = true;
-        await ReceiveLoopAsync(read, ct);
+        return await ReceiveLoopAsync(hello, frames, read, ct);
     }
 
-    private async Task<HelloMessage?> ReadHelloAsync(CancellationToken ct)
+    private void PostReject(RejectReason reason) => _outbox.Post(FrameType.Reject, new[] { (byte)reason });
+
+    private SessionEnd Refuse(RejectReason reason, HelloMessage? hello)
+    {
+        PostReject(reason);
+        return new SessionEnd.Refused(reason, hello);
+    }
+
+    // The phone's Hello frame; null = it closed without sending one.
+    private async Task<Frame?> ReadFirstAsync(CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(HelloTimeout);
@@ -181,44 +220,54 @@ public sealed class ReceiverSession
             throw new TimeoutException("Phone sent no Hello.");
         }
 
-        if (first is null)
+        if (first is { } frame && frame.Type != FrameType.Hello)
         {
-            return null;
+            throw new InvalidDataException($"Expected Hello, got {frame.Type}.");
         }
 
-        if (first.Value.Type != FrameType.Hello)
-        {
-            throw new InvalidDataException($"Expected Hello, got {first.Value.Type}.");
-        }
-
-        return HelloMessage.Parse(first.Value.Payload);
+        return first;
     }
 
-    private async Task ReceiveLoopAsync(Task<Frame?> read, CancellationToken ct)
+    private async Task<SessionEnd> ReceiveLoopAsync(
+        HelloMessage hello, FrameQueue frames, Task<Frame?> read, CancellationToken ct)
     {
         while (true)
         {
-            var frame = await read;
-            if (frame is null)
+            if (await read is not { } frame)
             {
-                return;
+                return new SessionEnd.Closed();
             }
 
-            switch (frame.Value.Type)
+            switch (frame.Type)
             {
                 case FrameType.Video:
-                    Frames.Offer(VideoSample.Parse(frame.Value.Payload));
+                    frames.Offer(AccessUnit.Parse(frame.Payload, hello.Video.Codec));
                     break;
-                case FrameType.Audio when Hello?.Audio is { } audio:
-                    Audio.Offer(AudioSample.Parse(frame.Value.Payload, audio.Codec));
+                case FrameType.Audio when hello.Audio is { } audio:
+                    Audio.Offer(AudioSample.Parse(frame.Payload, audio.Codec));
                     break;
                 case FrameType.Bye:
-                    return;
+                    return EndedByPhone(frame);
                 default:
-                    throw new InvalidDataException($"Unexpected {frame.Value.Type} frame from phone.");
+                    throw new InvalidDataException($"Unexpected {frame.Type} frame from phone.");
             }
 
             read = FrameCodec.ReadAsync(_stream, ct).AsTask();
         }
+    }
+
+    private static SessionEnd EndedByPhone(Frame bye)
+    {
+        if (bye.Payload is not [var reason])
+        {
+            throw new InvalidDataException("Bye needs a one byte reason.");
+        }
+
+        return (ByeReason)reason switch
+        {
+            ByeReason.Normal => new SessionEnd.Closed(),
+            ByeReason.CaptureFailed => new SessionEnd.CaptureFailed(),
+            _ => throw new InvalidDataException($"Unexpected Bye reason {reason} from phone."),
+        };
     }
 }

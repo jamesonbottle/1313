@@ -4,18 +4,17 @@ using ScreenShare.Core.Protocol;
 namespace ScreenShare.Core.Playback;
 
 // One queue per session. Offer is called from a single thread (the session read loop).
+// A decoder can start only at a random access unit: the queue starts at one and, when it is full, drops
+// everything up to the next.
 public sealed class FrameQueue
 {
     public const int DefaultCapacity = 16;
 
     // With audio, frames wait here for it: room for AudioQueue.Patience at 120 fps.
     public const int AudioCapacity = 64;
-    private const int IdrNalType = 5;
 
-    private readonly Channel<VideoSample> _channel;
-
-    // Decoding must start on an IDR, so a new queue waits for one.
-    private bool _waitingForKeyframe = true;
+    private readonly Channel<AccessUnit> _channel;
+    private bool _waitingForRandomAccess = true;
     private bool _keyframeRequested;
     private long _received;
     private long _bytes;
@@ -26,7 +25,7 @@ public sealed class FrameQueue
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         Capacity = capacity;
-        _channel = Channel.CreateBounded<VideoSample>(new BoundedChannelOptions(capacity)
+        _channel = Channel.CreateBounded<AccessUnit>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = false, // a replacement player may start while the old one winds down
@@ -37,7 +36,7 @@ public sealed class FrameQueue
     // Raised once per drop episode, on the thread that calls Offer.
     public event Action? KeyframeRequested;
 
-    public ChannelReader<VideoSample> Reader => _channel.Reader;
+    public ChannelReader<AccessUnit> Reader => _channel.Reader;
 
     public int Capacity { get; }
 
@@ -49,41 +48,40 @@ public sealed class FrameQueue
 
     public long Bytes => Interlocked.Read(ref _bytes);
 
-    // Frames not queued: waiting for an IDR after a drop, or the queue was full.
+    // Frames not queued: waiting for a random access unit after a drop, or the queue was full.
     public long Discarded => Interlocked.Read(ref _discarded);
 
     public long KeyframeRequests => Interlocked.Read(ref _keyframeRequests);
 
-    public void Offer(VideoSample sample)
+    public void Offer(AccessUnit unit)
     {
         Interlocked.Increment(ref _received);
-        Interlocked.Add(ref _bytes, sample.AccessUnit.Length);
+        Interlocked.Add(ref _bytes, unit.Data.Length);
 
-        if (_waitingForKeyframe)
+        if (_waitingForRandomAccess)
         {
-            if (!ContainsIdr(sample.AccessUnit.Span))
+            if (!unit.RandomAccess)
             {
-                Interlocked.Increment(ref _discarded);
-                RequestKeyframeOnce();
+                Discard();
                 return;
             }
 
-            _waitingForKeyframe = false;
+            _waitingForRandomAccess = false;
             _keyframeRequested = false;
         }
 
-        if (!_channel.Writer.TryWrite(sample))
+        if (!_channel.Writer.TryWrite(unit))
         {
-            Interlocked.Increment(ref _discarded);
-            _waitingForKeyframe = true;
-            RequestKeyframeOnce();
+            _waitingForRandomAccess = true;
+            Discard();
         }
     }
 
     public void Complete() => _channel.Writer.TryComplete();
 
-    private void RequestKeyframeOnce()
+    private void Discard()
     {
+        Interlocked.Increment(ref _discarded);
         if (_keyframeRequested)
         {
             return;
@@ -92,27 +90,5 @@ public sealed class FrameQueue
         _keyframeRequested = true;
         Interlocked.Increment(ref _keyframeRequests);
         KeyframeRequested?.Invoke();
-    }
-
-    private static ReadOnlySpan<byte> StartCode => [0, 0, 1];
-
-    // Annex B scan: a NAL unit follows each 00 00 01; its type is the low 5 bits of the next byte.
-    public static bool ContainsIdr(ReadOnlySpan<byte> accessUnit)
-    {
-        while (true)
-        {
-            var at = accessUnit.IndexOf(StartCode);
-            if (at < 0 || at + 3 >= accessUnit.Length)
-            {
-                return false;
-            }
-
-            if ((accessUnit[at + 3] & 0x1F) == IdrNalType)
-            {
-                return true;
-            }
-
-            accessUnit = accessUnit[(at + 3)..];
-        }
     }
 }

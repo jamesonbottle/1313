@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using ScreenShare.App.Discovery;
+using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.Core.Net;
 
@@ -31,7 +32,8 @@ public partial class App : Application
         try
         {
             _certificate = TlsCertificate.CreateSelfSigned();
-            _host = new ReceiverHost(_certificate, new DnsSdAdvertiser());
+            var decoders = await VideoDecoders.FindAsync();
+            _host = new ReceiverHost(_certificate, decoders, new DnsSdAdvertiser());
             _host.SessionStarted += _window.Attach;
             _host.Listen();
             viewModel.ShowWaiting(_host.Port);

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using ScreenShare.Core.Net;
 using ScreenShare.Core.Protocol;
+using ScreenShare.Core.Video;
 using Xunit;
 
 namespace ScreenShare.Core.Tests;
@@ -9,7 +10,6 @@ namespace ScreenShare.Core.Tests;
 public class PlainTransportTests : IAsyncLifetime
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
-    private static readonly byte[] Idr = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 3];
 
     private readonly TaskCompletionSource<(ReceiverSession Session, ConsentRequest Request)> _asked =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,7 +22,7 @@ public class PlainTransportTests : IAsyncLifetime
     public ValueTask InitializeAsync()
     {
         _certificate = TlsCertificate.CreateSelfSigned();
-        _server = new ReceiverServer(_certificate);
+        _server = new ReceiverServer(_certificate, TestVideo.BothDecoders);
         _server.SessionStarted += session =>
             session.ConsentRequested += request => _asked.TrySetResult((session, request));
         _server.Start();
@@ -35,6 +35,9 @@ public class PlainTransportTests : IAsyncLifetime
         _certificate.Dispose();
     }
 
+    private static HelloMessage NewHello(bool input) =>
+        new("Pixel 9", new VideoFormat(VideoCodec.H264, 1080, 2400, 30), input, new byte[16], null);
+
     [Fact]
     public async Task Hello_Consent_Accept_Video_WithoutTls_AndNoInput()
     {
@@ -42,8 +45,7 @@ public class PlainTransportTests : IAsyncLifetime
         await phone.ConnectAsync(IPAddress.Loopback, _server.Port, Ct);
         var stream = phone.GetStream();
         // input: true must be ignored on a plaintext link.
-        var hello = new HelloMessage("Pixel 9", 1080, 2400, 30, true, new byte[16]);
-        await FrameCodec.WriteAsync(stream, FrameType.Hello, hello.Serialize(), Ct);
+        await FrameCodec.WriteAsync(stream, FrameType.Hello, NewHello(input: true).Serialize(), Ct);
 
         var (session, request) = await _asked.Task.WaitAsync(Timeout, Ct);
         Assert.Null(request.Code);
@@ -51,7 +53,7 @@ public class PlainTransportTests : IAsyncLifetime
         Assert.Equal(FrameType.Accept, (await FrameCodec.ReadAsync(stream, Ct))!.Value.Type);
         Assert.False(session.SendInput(new NavMessage(NavAction.Back)));
 
-        await FrameCodec.WriteAsync(stream, FrameType.Video, FakePhone.VideoPayload(42, Idr), Ct);
+        await FrameCodec.WriteAsync(stream, FrameType.Video, FakePhone.VideoPayload(42, TestVideo.H264Key), Ct);
         var sample = await session.Frames.Reader.ReadAsync(Ct).AsTask().WaitAsync(Timeout, Ct);
         Assert.Equal(42L, sample.PtsUs);
     }
@@ -60,7 +62,7 @@ public class PlainTransportTests : IAsyncLifetime
     public async Task SameListener_AlsoServesTls_WithAPairingCode()
     {
         using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
-        await phone.SendHelloAsync(new HelloMessage("Pixel 9", 1080, 2400, 30, false, new byte[16]));
+        await phone.SendHelloAsync(NewHello(input: false));
 
         var (session, request) = await _asked.Task.WaitAsync(Timeout, Ct);
 

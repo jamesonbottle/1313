@@ -1,10 +1,14 @@
+using ScreenShare.Core.Protocol;
+using ScreenShare.Core.Video;
+
 namespace ScreenShare.Core.Stats;
 
 // Cumulative counters of one session at one moment. At is any monotonic clock.
 // Width and Height are the decoded picture, 0 until the player knows them.
-// AudioBitrate is the announced one, null without audio.
 // Lag is that of the last rendered frame, null if the player never reported one.
+// Audio is the announced one, null without audio.
 public sealed record StatsSample(
+    VideoCodec Codec,
     TimeSpan At,
     long Received,
     long Bytes,
@@ -19,6 +23,5 @@ public sealed record StatsSample(
     int Width,
     int Height,
     TimeSpan? Lag,
-    int? AudioBitrate = null,
-    long AudioReceived = 0,
-    string AudioName = "AAC");
+    AudioFormat? Audio,
+    long AudioReceived);

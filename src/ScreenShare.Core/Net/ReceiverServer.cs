@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using ScreenShare.Core.Protocol;
+using ScreenShare.Core.Video;
 
 namespace ScreenShare.Core.Net;
 
@@ -16,16 +17,18 @@ public sealed class ReceiverServer : IAsyncDisposable
     private const byte TlsHandshakeRecord = 0x16;
 
     private readonly TlsCertificate _certificate;
+    private readonly IReadOnlySet<VideoCodec> _decoders;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _running;
     private int _port;
     private int _busy;
 
-    // port 0 = let the OS choose; read Port after Start.
-    public ReceiverServer(TlsCertificate certificate, int port = 0)
+    // decoders = the codecs this PC can play. port 0 = let the OS choose; read Port after Start.
+    public ReceiverServer(TlsCertificate certificate, IReadOnlySet<VideoCodec> decoders, int port = 0)
     {
         _certificate = certificate;
+        _decoders = decoders;
         _listener = TcpListener.Create(port);
     }
 
@@ -101,7 +104,7 @@ public sealed class ReceiverServer : IAsyncDisposable
 
                 try
                 {
-                    var session = new ReceiverSession(stream, certSha256);
+                    var session = new ReceiverSession(stream, certSha256, _decoders);
                     SessionStarted?.Invoke(session);
                     await session.RunAsync(ct);
                 }
@@ -156,7 +159,7 @@ public sealed class ReceiverServer : IAsyncDisposable
     // so wait for the phone to close first (bounded).
     private static async Task RejectAsync(Stream stream, CancellationToken ct)
     {
-        await FrameCodec.WriteAsync(stream, FrameType.Reject, ReadOnlyMemory<byte>.Empty, ct);
+        await FrameCodec.WriteAsync(stream, FrameType.Reject, new[] { (byte)RejectReason.Busy }, ct);
 
         using var drain = CancellationTokenSource.CreateLinkedTokenSource(ct);
         drain.CancelAfter(RejectTimeout);

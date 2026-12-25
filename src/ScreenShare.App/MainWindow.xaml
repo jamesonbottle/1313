@@ -27,6 +27,11 @@
                 Text="{x:Bind ViewModel.Status, Mode=OneWay}" />
             <TextBlock
                 HorizontalAlignment="Center"
+                TextWrapping="Wrap"
+                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                Text="{x:Bind ViewModel.Problem, Mode=OneWay}" />
+            <TextBlock
+                HorizontalAlignment="Center"
                 Opacity="0.6"
                 Text="{x:Bind ViewModel.Address, Mode=OneWay}" />
         </StackPanel>

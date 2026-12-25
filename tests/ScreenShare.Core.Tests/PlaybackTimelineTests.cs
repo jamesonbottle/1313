@@ -37,21 +37,12 @@ public class PlaybackTimelineTests
     public void AudioAndVideoWithTheSamePts_GetTheSameStamp()
     {
         var gate = new DecoderGate(new PlaybackTimeline());
-        var idr = new VideoSample(500_000, new byte[] { 0, 0, 1, 0x65, 1 });
+        var video = new AccessUnit(500_000, new byte[] { 1 }, true);
         var audio = new AudioSample(500_000, new byte[] { 0xFF, 0xF1 });
 
         Assert.False(gate.TryAdmit(audio, Ms(1), out _));
-        Assert.True(gate.TryAdmit(idr, Ms(10), out var videoStamp, out _));
+        Assert.True(gate.TryAdmit(video, Ms(10), out var videoStamp));
         Assert.True(gate.TryAdmit(audio, Ms(10), out var audioStamp));
         Assert.Equal(videoStamp, audioStamp);
-    }
-
-    [Fact]
-    public void WithoutASharedTimeline_AudioIsRefused()
-    {
-        var gate = new DecoderGate();
-        gate.TryAdmit(new VideoSample(0, new byte[] { 0, 0, 1, 0x65, 1 }), Ms(0), out _, out _);
-
-        Assert.False(gate.TryAdmit(new AudioSample(0, new byte[] { 0xFF, 0xF1 }), Ms(5), out _));
     }
 }

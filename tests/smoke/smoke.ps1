@@ -1,5 +1,6 @@
 # Boots the published app, plays the part of a phone, and checks that video starts to play.
-param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus)
+# -H265: the runner has no H.265 decoder, so the phone must be refused and the window must say why.
+param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus, [switch]$H265)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
@@ -27,6 +28,13 @@ function Wait-Element([string]$Pattern, [int]$Seconds = 30, [scriptblock]$While 
     Write-Host 'Window texts:'
     Get-Elements | ForEach-Object { Write-Host "  $($_.Current.Name)" }
     throw "Timed out waiting for '$Pattern'"
+}
+
+# Closing the window must end the process, or the PC stays advertised.
+function Close-App {
+    if (-not $app.CloseMainWindow()) { throw 'The window did not take the close request' }
+    if (-not $app.WaitForExit(15000)) { throw 'The process stayed alive after its window closed' }
+    Write-Host 'Closed: process ended'
 }
 
 function Send-Frame([byte]$Type, [byte[]]$Payload) {
@@ -93,14 +101,28 @@ try {
     $tcp = [Net.Sockets.TcpClient]::new('127.0.0.1', $port)
     $tls = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
     $tls.AuthenticateAsClient('screenshare')
-    $hello = '{"proto":1,"name":"CI phone","width":288,"height":640,"fps":30,"input":false,"nonce":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}'
+    $hello = '{"proto":2,"name":"CI phone","videoCodec":"h264","width":288,"height":640,"fps":30,"input":false,"nonce":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}'
+    if ($H265) {
+        Send-Frame 1 ([Text.Encoding]::UTF8.GetBytes($hello.Replace('"h264"', '"h265"')))
+        $reject = [byte[]]::new(6)
+        $tls.ReadExactly($reject, 0, 6)
+        # Reject, length 1, reason 4: no H.265 decoder.
+        if (($reject -join ',') -ne '3,0,0,0,1,4') { throw "Expected Reject for a missing decoder, got $($reject -join ',')" }
+        $tcp.Close()
+        Wait-Element 'this PC has no H\.265 decoder' | Out-Null
+        Wait-Element '^Waiting for a phone$' | Out-Null
+        Write-Host 'H.265 refused, and the window says why'
+        Close-App
+        return
+    }
+
     if ($Audio) {
-        $hello = $hello.TrimEnd('}') + ',"audio":{"sampleRate":48000,"channels":2,"bitrate":128000}}'
+        $hello = $hello.TrimEnd('}') + ',"audio":{"sampleRate":48000,"channels":2,"bitrate":128000,"codec":"aac"}}'
         $tones = @(Get-AudioFrames)
         $samples = 1024
         $codecName = 'AAC'
         if ($Opus) {
-            $hello = $hello.Replace('"bitrate":128000', '"bitrate":128000,"codec":"opus"')
+            $hello = $hello.Replace('"codec":"aac"', '"codec":"opus"')
             $tones = @(Get-OpusPackets)
             $samples = 960
             $codecName = 'Opus'
@@ -120,8 +142,9 @@ public struct RECT { public int Left, Top, Right, Bottom; }
 
     $allow = Wait-Element '^Allow$'
     $allow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    if ($tls.ReadByte() -ne 2) { throw 'PC did not send Accept' }
-    $tls.ReadExactly([byte[]]::new(4), 0, 4) # its empty length
+    $accept = [byte[]]::new(5)
+    $tls.ReadExactly($accept, 0, 5)
+    if (($accept -join ',') -ne '2,0,0,0,0') { throw "PC did not send Accept, got $($accept -join ',')" }
 
     $script:sent = 0
     $script:heard = 0
@@ -164,7 +187,7 @@ public struct RECT { public int Left, Top, Right, Bottom; }
         if ($rect.Bottom -lt 640) { throw 'Window is smaller than the video' }
     }
 
-    Send-Frame 6 ([byte[]]@())
+    Send-Frame 6 ([byte[]]@(0))
     $tcp.Close()
     Wait-Element '^Waiting for a phone$' | Out-Null
     Write-Host 'Back to waiting'
@@ -172,10 +195,7 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     [Smoke.User32]::GetClientRect($window, [ref]$rect) | Out-Null
     if ($rect.Right -ne $before.Right -or $rect.Bottom -ne $before.Bottom) { throw 'Window did not get its old size back' }
 
-    # Closing the window must end the process, or the PC stays advertised.
-    if (-not $app.CloseMainWindow()) { throw 'The window did not take the close request' }
-    if (-not $app.WaitForExit(15000)) { throw 'The process stayed alive after its window closed' }
-    Write-Host 'Closed: process ended'
+    Close-App
 }
 finally {
     if (-not $app.HasExited) { Stop-Process $app }

@@ -36,13 +36,13 @@ public sealed class Outbox
 
     // Refuses further posts, appends `last` if given, and gives the queue `timeout` to drain.
     // What is still unsent after that is abandoned. Call once.
-    public async Task CloseAsync(FrameType? last, TimeSpan timeout)
+    public async Task CloseAsync(Frame? last, TimeSpan timeout)
     {
         lock (_gate)
         {
-            if (last is { } type)
+            if (last is { } frame)
             {
-                _queue.Writer.TryWrite((type, default));
+                _queue.Writer.TryWrite((frame.Type, frame.Payload));
             }
 
             _queue.Writer.TryComplete();

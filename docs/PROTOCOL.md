@@ -1,4 +1,4 @@
-# Wire protocol v1
+# Wire protocol v2
 
 Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same session.
 
@@ -14,24 +14,42 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 |-----|------|-----------|---------|
 | 01 | Hello | phone → PC | UTF-8 JSON |
 | 02 | Accept | PC → phone | empty |
-| 03 | Reject | PC → phone | empty |
-| 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 access unit |
+| 03 | Reject | PC → phone | `reason u8` |
+| 04 | Video | phone → PC | `ptsUs i64 BE` + one access unit of the session's video codec |
 | 05 | RequestKeyframe | PC → phone | empty |
-| 06 | Bye | either | empty |
+| 06 | Bye | either | `reason u8` |
 | 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
 | 08 | Scroll | PC → phone | `x u16 BE` + `y u16 BE` + `dy i16 BE` |
 | 09 | Nav | PC → phone | `action u8` |
 | 10 | Audio | phone → PC | `ptsUs i64 BE` + one AAC frame with ADTS header, or one Opus packet |
 | 0A-0F, 11-1F | reserved | - | - |
 
+## Reasons
+
+| Frame | Value | Meaning |
+|-------|-------|---------|
+| Reject | 1 | the PC user denied |
+| Reject | 2 | busy with another phone |
+| Reject | 3 | other protocol version |
+| Reject | 4 | the PC has no H.265 decoder |
+| Reject | 5 | the PC cannot decode the size |
+| Bye | 0 | normal end |
+| Bye | 1 | PC → phone only: the video decoder failed |
+| Bye | 2 | phone → PC only: screen or audio capture failed |
+
+- Any other value, a wrong direction or another length = protocol error
+- Accept has no payload
+
 ## Hello JSON
 
-- Shape - `{"proto":1,"name":"Pixel 9","width":1920,"height":1080,"fps":30,"input":false,"nonce":"<32 hex chars>"}`
+- Shape - `{"proto":2,"name":"Pixel 9","videoCodec":"h265","width":1920,"height":1080,"fps":30,"input":false,"nonce":"<32 hex chars>"}`
+- proto - 2; a Hello with another integer is answered with Reject 3
 - name - phone display name shown in the consent dialog
+- videoCodec - required, `"h264"` or `"h265"`
 - width, height, fps - fixed for the whole session
-- Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
-- input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
-- audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2; codec `"aac"` or `"opus"`, absent = `"aac"`, opus only at 48000; anything else = protocol error
+- Limits - name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
+- input - required boolean; true only when the phone's input (accessibility) service is running and the link is TLS
+- audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000,"codec":"aac"}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; codec required, `"aac"` or `"opus"`, opus only at 48000; fixed for the session; the phone sends 48000 and 2; anything else = protocol error
 - nonce - 16 random bytes from the phone, hex encoded
 
 ## Encryption
@@ -54,19 +72,24 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 ## Session flow
 
-1. Phone finds PC, connects (TLS, or plaintext after the phone user confirms), sends Hello
-2. Both screens show the pairing code, or an unencrypted warning in plaintext; PC user taps Allow or Deny
-3. PC sends Accept or Reject; Reject is followed by socket close
-4. Phone starts capture, sends Video frames, and Audio frames if Hello had `audio` (Audio without it = protocol error)
-5. Either side sends Bye or closes the socket to end
-6. PC sends RequestKeyframe after dropped frames or decode errors
+1. Phone checks that it has an encoder for what was chosen; if not, it says why and does not connect
+2. Phone finds PC, connects (TLS, or plaintext after the phone user confirms), sends Hello
+3. PC refuses, without asking its user, another protocol version (3), H.265 without a decoder (4) or a size the decoder cannot take (5)
+4. Both screens show the pairing code, or an unencrypted warning in plaintext; PC user taps Allow or Deny
+5. PC sends Accept or Reject; Reject is followed by socket close
+6. Phone starts capture, sends Video frames, and Audio frames if Hello had `audio` (Audio without it = protocol error)
+7. Either side sends Bye or closes the socket to end
+8. PC sends RequestKeyframe after dropped frames or decode errors
 
 ## Video format
 
-- Codec - H.264, Annex B byte stream, one access unit per Video frame
+- Codecs - H.264, or H.265 Main profile; chosen on the phone, named in Hello, fixed for the session; no fallback from one to the other
+- Stream - Annex B byte stream; one whole picture (access unit) per Video frame, never a part of one; tiles and slices of a picture stay in its frame
 - Payload - 8-byte ptsUs, then at least 1 byte of access unit; shorter = protocol error
-- Parameter sets - SPS and PPS prepended to every IDR frame
-- Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
+- Random access - H.264 IDR (NAL type 5); H.265 IRAP (NAL types 16 to 21)
+- Parameter sets - in the stream, before every random access picture: H.264 SPS and PPS; H.265 VPS, SPS and PPS
+- Encoder - no B-frames, random access picture every 1 s, CBR, size and fps from Hello
+- H.265 size - width 48 to 4096, height 48 to 2304 (limits of the Windows decoder)
 - Timestamps - ptsUs = microseconds since capture start, monotonic; same clock and zero as audio
 
 ## Audio format

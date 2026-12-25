@@ -1,17 +1,20 @@
 using System.Buffers;
 using System.Text.Json;
+using ScreenShare.Core.Video;
 
 namespace ScreenShare.Core.Protocol;
 
-public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null)
+// Audio null = the session has none.
+public sealed record HelloMessage(string Name, VideoFormat Video, bool Input, byte[] Nonce, AudioFormat? Audio)
 {
-    public const int ProtoVersion = 1;
+    public const int ProtoVersion = 2;
     public const int NonceSize = 16;
     public const int MaxNameLength = 64;
     public const int MaxDimension = 8192;
     public const int MaxFps = 120;
 
-    // Any violation of the PROTOCOL.md limits throws InvalidDataException.
+    // ProtocolVersionException for a Hello of another version, InvalidDataException for any other
+    // violation of PROTOCOL.md.
     public static HelloMessage Parse(ReadOnlyMemory<byte> utf8Json)
     {
         try
@@ -23,9 +26,10 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 throw Invalid("Hello must be a JSON object.");
             }
 
-            if (ReadInt(root, "proto") != ProtoVersion)
+            var proto = ReadInt(root, "proto");
+            if (proto != ProtoVersion)
             {
-                throw Invalid("Unsupported protocol version.");
+                throw new ProtocolVersionException(proto);
             }
 
             var name = ReadString(root, "name");
@@ -34,31 +38,7 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 throw Invalid("Hello name must be 1 to 64 printable characters.");
             }
 
-            var width = ReadInt(root, "width");
-            var height = ReadInt(root, "height");
-            if (width is < 1 or > MaxDimension || height is < 1 or > MaxDimension)
-            {
-                throw Invalid("Hello size is out of range.");
-            }
-
-            var fps = ReadInt(root, "fps");
-            if (fps is < 1 or > MaxFps)
-            {
-                throw Invalid("Hello fps is out of range.");
-            }
-
-            var input = false;
-            if (root.TryGetProperty("input", out var inputElement))
-            {
-                input = inputElement.ValueKind switch
-                {
-                    JsonValueKind.True => true,
-                    JsonValueKind.False => false,
-                    _ => throw Invalid("Hello field 'input' must be a boolean."),
-                };
-            }
-
-            return new HelloMessage(name, width, height, fps, input, ReadNonce(root), ReadAudio(root));
+            return new HelloMessage(name, ReadVideo(root), ReadBool(root, "input"), ReadNonce(root), ReadAudio(root));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
@@ -74,9 +54,10 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             writer.WriteStartObject();
             writer.WriteNumber("proto", ProtoVersion);
             writer.WriteString("name", Name);
-            writer.WriteNumber("width", Width);
-            writer.WriteNumber("height", Height);
-            writer.WriteNumber("fps", Fps);
+            writer.WriteString("videoCodec", Video.Codec.WireName);
+            writer.WriteNumber("width", Video.Width);
+            writer.WriteNumber("height", Video.Height);
+            writer.WriteNumber("fps", Video.Fps);
             writer.WriteBoolean("input", Input);
             writer.WriteString("nonce", Convert.ToHexStringLower(Nonce));
             if (Audio is { } audio)
@@ -119,6 +100,37 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
         return element.GetString()!;
     }
 
+    private static bool ReadBool(JsonElement root, string key)
+    {
+        if (!root.TryGetProperty(key, out var element) || element.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            throw Invalid($"Hello field '{key}' is missing or not a boolean.");
+        }
+
+        return element.GetBoolean();
+    }
+
+    private static VideoFormat ReadVideo(JsonElement root)
+    {
+        var codec = VideoCodec.FromWireName(ReadString(root, "videoCodec"))
+            ?? throw Invalid("Hello video codec is not supported.");
+
+        var width = ReadInt(root, "width");
+        var height = ReadInt(root, "height");
+        if (width is < 1 or > MaxDimension || height is < 1 or > MaxDimension)
+        {
+            throw Invalid("Hello size is out of range.");
+        }
+
+        var fps = ReadInt(root, "fps");
+        if (fps is < 1 or > MaxFps)
+        {
+            throw Invalid("Hello fps is out of range.");
+        }
+
+        return new VideoFormat(codec, width, height, fps);
+    }
+
     // Absent = no audio.
     private static AudioFormat? ReadAudio(JsonElement root)
     {
@@ -142,17 +154,12 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             throw Invalid("Hello audio format is out of range.");
         }
 
-        // Absent = AAC.
-        var codec = AudioCodec.Aac;
-        if (audio.TryGetProperty("codec", out _))
+        var codec = ReadString(audio, "codec") switch
         {
-            codec = ReadString(audio, "codec") switch
-            {
-                "aac" => AudioCodec.Aac,
-                "opus" when sampleRate == 48000 => AudioCodec.Opus,
-                _ => throw Invalid("Hello audio codec is not supported."),
-            };
-        }
+            "aac" => AudioCodec.Aac,
+            "opus" when sampleRate == 48000 => AudioCodec.Opus,
+            _ => throw Invalid("Hello audio codec is not supported."),
+        };
 
         return new AudioFormat(sampleRate, channels, bitrate, codec);
     }

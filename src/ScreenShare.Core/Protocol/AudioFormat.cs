@@ -7,7 +7,7 @@ public enum AudioCodec
 }
 
 // The audio the phone announced in Hello. Bitrate is in bit/s.
-public sealed record AudioFormat(int SampleRate, int Channels, int Bitrate, AudioCodec Codec = AudioCodec.Aac)
+public sealed record AudioFormat(int SampleRate, int Channels, int Bitrate, AudioCodec Codec)
 {
     public const int MinBitrate = 64_000;
     public const int MaxBitrate = 320_000;
@@ -17,4 +17,6 @@ public sealed record AudioFormat(int SampleRate, int Channels, int Bitrate, Audi
 
     // The Hello `audio.codec` value.
     public string CodecName => Codec == AudioCodec.Opus ? "opus" : "aac";
+
+    public string CodecLabel => Codec == AudioCodec.Opus ? "Opus" : "AAC";
 }

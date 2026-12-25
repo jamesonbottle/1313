@@ -1,7 +1,10 @@
+using ScreenShare.Core.Video;
+
 namespace ScreenShare.Core.Net;
 
 // The listener and its advertisement: started in that order, withdrawn in reverse.
-public sealed class ReceiverHost(TlsCertificate certificate, IServiceAdvertiser advertiser) : IAsyncDisposable
+public sealed class ReceiverHost(
+    TlsCertificate certificate, IReadOnlySet<VideoCodec> decoders, IServiceAdvertiser advertiser) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private ReceiverServer? _server;
@@ -16,7 +19,7 @@ public sealed class ReceiverHost(TlsCertificate certificate, IServiceAdvertiser 
     // Opens the listener. Throws if the port cannot be opened.
     public void Listen()
     {
-        var server = new ReceiverServer(certificate);
+        var server = new ReceiverServer(certificate, decoders);
         server.SessionStarted += session => SessionStarted?.Invoke(session);
         server.Start();
         _server = server;

@@ -22,14 +22,15 @@ public class OutboxTests
 
         Assert.True(outbox.Post(FrameType.Accept));
         Assert.True(outbox.Post(FrameType.RequestKeyframe));
-        await outbox.CloseAsync(FrameType.Bye, TimeSpan.FromSeconds(5));
+        await outbox.CloseAsync(new Frame(FrameType.Bye, [1]), TimeSpan.FromSeconds(5));
         Assert.False(outbox.Post(FrameType.RequestKeyframe));
 
         stream.Position = 0;
-        foreach (var expected in new[] { FrameType.Accept, FrameType.RequestKeyframe, FrameType.Bye })
-        {
-            Assert.Equal(expected, (await FrameCodec.ReadAsync(stream, Ct))!.Value.Type);
-        }
+        Assert.Equal(FrameType.Accept, (await FrameCodec.ReadAsync(stream, Ct))!.Value.Type);
+        Assert.Equal(FrameType.RequestKeyframe, (await FrameCodec.ReadAsync(stream, Ct))!.Value.Type);
+        var bye = (await FrameCodec.ReadAsync(stream, Ct))!.Value;
+        Assert.Equal(FrameType.Bye, bye.Type);
+        Assert.Equal(new byte[] { 1 }, bye.Payload);
 
         Assert.Null(await FrameCodec.ReadAsync(stream, Ct));
     }

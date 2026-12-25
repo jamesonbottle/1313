@@ -57,6 +57,19 @@ internal sealed class VideoPlayback : IDisposable
 
     public void Start()
     {
+        try
+        {
+            Open();
+        }
+        catch (Exception ex)
+        {
+            // Windows refused the stream or the player: handled as a decode error.
+            Recover($"Playback failed ({_hello.Video.Codec.Label}): {ex.Message}");
+        }
+    }
+
+    private void Open()
+    {
         var run = new DecoderRun(
             _session.Frames,
             _session.Audio,
@@ -72,6 +85,7 @@ internal sealed class VideoPlayback : IDisposable
         run.Failed += message => OnUi(run, () => Recover(message));
         _run = run;
         _element.SetMediaPlayer(run.Player);
+        run.Start();
     }
 
     public void Dispose()

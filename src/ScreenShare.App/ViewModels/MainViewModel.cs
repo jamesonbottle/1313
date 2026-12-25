@@ -8,6 +8,7 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
 {
     private string _status = "Starting…";
     private string _address = "";
+    private string _problem = "";
     private int _port;
 
     private bool _unencrypted;
@@ -42,6 +43,13 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
         private set => SetProperty(ref _address, value);
     }
 
+    // Why the last phone could not stream; empty when there is nothing to say.
+    public string Problem
+    {
+        get => _problem;
+        private set => SetProperty(ref _problem, value);
+    }
+
     public void ShowWaiting(int port)
     {
         _port = port;
@@ -51,9 +59,17 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
 
     public void ShowWaiting() => Status = _port == 0 ? "Not listening" : "Waiting for a phone";
 
-    public void ShowConsent(string phoneName) => Status = $"{phoneName} wants to connect";
+    public void ShowConsent(string phoneName)
+    {
+        Problem = "";
+        Status = $"{phoneName} wants to connect";
+    }
 
     public void ShowConnected(string phoneName) => Status = $"Connected to {phoneName}. Waiting for video…";
 
+    // The app itself cannot work: replaces the status.
     public void ShowError(string message) => Status = message;
+
+    // One session went wrong: stays beside the status until the next phone asks.
+    public void ShowProblem(string message) => Problem = message;
 }

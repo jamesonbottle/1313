@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using ScreenShare.Core.Net;
 using ScreenShare.Core.Protocol;
+using ScreenShare.Core.Video;
 using Xunit;
 
 namespace ScreenShare.Core.Tests;
@@ -8,10 +9,6 @@ namespace ScreenShare.Core.Tests;
 public class ReceiverServerTests : IAsyncLifetime
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
-
-    // SPS + PPS + IDR slice and a non-IDR slice, Annex B.
-    private static readonly byte[] Idr = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 3];
-    private static readonly byte[] Delta = [0, 0, 1, 0x41, 9];
 
     private readonly Channel<Tracked> _sessions = Channel.CreateUnbounded<Tracked>();
     private TlsCertificate _certificate = null!;
@@ -22,9 +19,7 @@ public class ReceiverServerTests : IAsyncLifetime
     public ValueTask InitializeAsync()
     {
         _certificate = TlsCertificate.CreateSelfSigned();
-        _server = new ReceiverServer(_certificate);
-        _server.SessionStarted += session => _sessions.Writer.TryWrite(new Tracked(session));
-        _server.Start();
+        _server = StartServer(TestVideo.BothDecoders);
         return ValueTask.CompletedTask;
     }
 
@@ -34,71 +29,151 @@ public class ReceiverServerTests : IAsyncLifetime
         _certificate.Dispose();
     }
 
-    private static HelloMessage NewHello(bool input = false) =>
-        new("Pixel 9", 1080, 2400, 30, input, Convert.FromHexString("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"));
+    private ReceiverServer StartServer(IReadOnlySet<VideoCodec> decoders)
+    {
+        var server = new ReceiverServer(_certificate, decoders);
+        server.SessionStarted += session => _sessions.Writer.TryWrite(new Tracked(session));
+        server.Start();
+        return server;
+    }
+
+    private static HelloMessage NewHello(VideoCodec codec, bool input = false, int width = 1080, int height = 1920) =>
+        new(
+            "Pixel 9",
+            new VideoFormat(codec, width, height, 30),
+            input,
+            Convert.FromHexString("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"),
+            null);
 
     private async Task<Tracked> NextSessionAsync() =>
         await _sessions.Reader.ReadAsync(Ct).AsTask().WaitAsync(Timeout, Ct);
 
     // Connects, sends Hello and waits until the PC asks for consent.
     private async Task<(FakePhone Phone, Tracked Session, ConsentRequest Request)> PhoneAskingForConsentAsync(
-        bool input = false)
+        bool input = false, string codec = "h264")
     {
         var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
-        await phone.SendHelloAsync(NewHello(input));
+        await phone.SendHelloAsync(NewHello(TestVideo.Codec(codec), input));
         var session = await NextSessionAsync();
         var request = await session.Consent.Task.WaitAsync(Timeout, Ct);
         return (phone, session, request);
     }
 
-    [Fact]
-    public async Task Hello_Consent_Accept_Video_Bye()
+    private async Task<(FakePhone Phone, Tracked Session)> AcceptedPhoneAsync(bool input = false)
     {
-        var (phone, session, request) = await PhoneAskingForConsentAsync();
+        var (phone, session, request) = await PhoneAskingForConsentAsync(input);
+        request.Allow();
+        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
+        return (phone, session);
+    }
+
+    private static async Task<SessionEnd> EndOf(Tracked session) =>
+        await session.Ended.Task.WaitAsync(Timeout, Ct);
+
+    private static async Task AssertFrame(FakePhone phone, FrameType type, params byte[] payload)
+    {
+        var frame = await phone.ReadAsync();
+        Assert.Equal(type, frame.Type);
+        Assert.Equal(payload, frame.Payload);
+    }
+
+    [Theory]
+    [InlineData("h264")]
+    [InlineData("h265")]
+    public async Task Hello_Consent_Accept_Video_Bye(string codec)
+    {
+        var (phone, session, request) = await PhoneAskingForConsentAsync(codec: codec);
         using var _ = phone;
 
         Assert.Equal("Pixel 9", request.PhoneName);
-        Assert.Equal(PairingCode.Compute(phone.CertSha256, NewHello().Nonce), request.Code);
+        Assert.Equal(PairingCode.Compute(phone.CertSha256, NewHello(VideoCodec.H264).Nonce), request.Code);
         request.Allow();
 
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
+        await AssertFrame(phone, FrameType.Accept);
         Assert.True(session.Session.Accepted);
 
-        await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(42, Idr));
-        var sample = await session.Session.Frames.Reader.ReadAsync(Ct).AsTask().WaitAsync(Timeout, Ct);
-        Assert.Equal(42L, sample.PtsUs);
-        Assert.Equal(Idr, sample.AccessUnit.ToArray());
+        var key = TestVideo.Key(TestVideo.Codec(codec));
+        await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(42, key));
+        var unit = await session.Session.Frames.Reader.ReadAsync(Ct).AsTask().WaitAsync(Timeout, Ct);
+        Assert.Equal(42L, unit.PtsUs);
+        Assert.Equal(key, unit.Data.ToArray());
+        Assert.True(unit.RandomAccess);
 
-        await phone.SendAsync(FrameType.Bye);
-        Assert.Null(await session.Ended.Task.WaitAsync(Timeout, Ct));
+        await phone.SendAsync(FrameType.Bye, new byte[] { 0 });
+        Assert.IsType<SessionEnd.Closed>(await EndOf(session));
     }
 
     [Fact]
-    public async Task Deny_SendsReject_ThenCloses()
+    public async Task Deny_SendsRejectWithReason1_ThenCloses()
     {
         var (phone, session, request) = await PhoneAskingForConsentAsync();
         using var _ = phone;
 
         request.Deny();
 
-        Assert.Equal(FrameType.Reject, (await phone.ReadAsync()).Type);
+        await AssertFrame(phone, FrameType.Reject, 1);
         Assert.True(await phone.IsClosedByPeerAsync());
-        Assert.Null(await session.Ended.Task.WaitAsync(Timeout, Ct));
+        Assert.IsType<SessionEnd.Closed>(await EndOf(session));
         Assert.False(session.Session.Accepted);
     }
 
     [Fact]
-    public async Task SecondPhone_WhileBusy_GetsReject()
+    public async Task SecondPhone_WhileBusy_GetsRejectWithReason2()
     {
         var (first, firstSession, firstRequest) = await PhoneAskingForConsentAsync();
         using var _ = first;
 
         using var second = await FakePhone.ConnectAsync(_server.Port, Ct);
-        await second.SendHelloAsync(NewHello());
-        Assert.Equal(FrameType.Reject, (await second.ReadAsync()).Type);
+        await second.SendHelloAsync(NewHello(VideoCodec.H264));
+        await AssertFrame(second, FrameType.Reject, 2);
 
         firstRequest.Deny();
-        Assert.Null(await firstSession.Ended.Task.WaitAsync(Timeout, Ct));
+        Assert.IsType<SessionEnd.Closed>(await EndOf(firstSession));
+    }
+
+    [Fact]
+    public async Task AnotherProtocolVersion_GetsRejectWithReason3_WithoutConsent()
+    {
+        using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
+        var session = await NextSessionAsync();
+
+        await phone.SendAsync(FrameType.Hello, "{\"proto\":1}"u8.ToArray());
+
+        await AssertFrame(phone, FrameType.Reject, 3);
+        var end = Assert.IsType<SessionEnd.Refused>(await EndOf(session));
+        Assert.Equal(RejectReason.ProtocolVersion, end.Reason);
+        Assert.False(session.Consent.Task.IsCompleted);
+    }
+
+    [Fact]
+    public async Task H265_WithoutADecoder_GetsRejectWithReason4_WithoutConsent()
+    {
+        await _server.DisposeAsync();
+        _server = StartServer(TestVideo.H264DecoderOnly);
+        using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
+        var session = await NextSessionAsync();
+
+        await phone.SendHelloAsync(NewHello(VideoCodec.H265));
+
+        await AssertFrame(phone, FrameType.Reject, 4);
+        var end = Assert.IsType<SessionEnd.Refused>(await EndOf(session));
+        Assert.Equal(RejectReason.NoH265Decoder, end.Reason);
+        Assert.Equal(VideoCodec.H265, end.Hello?.Video.Codec);
+        Assert.False(session.Consent.Task.IsCompleted);
+    }
+
+    [Fact]
+    public async Task H265_LargerThanItsDecoder_GetsRejectWithReason5_WithoutConsent()
+    {
+        using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
+        var session = await NextSessionAsync();
+
+        await phone.SendHelloAsync(NewHello(VideoCodec.H265, width: 1080, height: 2400));
+
+        await AssertFrame(phone, FrameType.Reject, 5);
+        var end = Assert.IsType<SessionEnd.Refused>(await EndOf(session));
+        Assert.Equal(RejectReason.SizeNotDecodable, end.Reason);
+        Assert.False(session.Consent.Task.IsCompleted);
     }
 
     [Fact]
@@ -108,7 +183,7 @@ public class ReceiverServerTests : IAsyncLifetime
         using (first)
         {
             firstRequest.Deny();
-            await firstSession.Ended.Task.WaitAsync(Timeout, Ct);
+            await EndOf(firstSession);
         }
 
         var (second, _, secondRequest) = await PhoneAskingForConsentAsync();
@@ -126,7 +201,7 @@ public class ReceiverServerTests : IAsyncLifetime
         phone.Dispose();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request.Decision);
-        await session.Ended.Task.WaitAsync(Timeout, Ct);
+        await EndOf(session);
     }
 
     [Fact]
@@ -135,10 +210,10 @@ public class ReceiverServerTests : IAsyncLifetime
         using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
         var session = await NextSessionAsync();
 
-        await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(0, Idr));
+        await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(0, TestVideo.H264Key));
 
-        var error = await session.Ended.Task.WaitAsync(Timeout, Ct);
-        Assert.IsType<InvalidDataException>(error);
+        var end = Assert.IsType<SessionEnd.Broken>(await EndOf(session));
+        Assert.IsType<InvalidDataException>(end.Error);
         Assert.False(session.Consent.Task.IsCompleted);
     }
 
@@ -150,107 +225,118 @@ public class ReceiverServerTests : IAsyncLifetime
 
         await phone.SendAsync(FrameType.Hello, "{\"proto\":2}"u8.ToArray());
 
-        Assert.IsType<InvalidDataException>(await session.Ended.Task.WaitAsync(Timeout, Ct));
+        var end = Assert.IsType<SessionEnd.Broken>(await EndOf(session));
+        Assert.IsType<InvalidDataException>(end.Error);
+    }
+
+    [Fact]
+    public async Task PhoneBye_WithCaptureFailed_IsReported()
+    {
+        var (phone, session) = await AcceptedPhoneAsync();
+        using var _ = phone;
+
+        await phone.SendAsync(FrameType.Bye, new byte[] { 2 });
+
+        Assert.IsType<SessionEnd.CaptureFailed>(await EndOf(session));
+    }
+
+    // Empty, the PC's own reason, an unknown one, too long.
+    [Theory]
+    [InlineData(new byte[0])]
+    [InlineData(new byte[] { 1 })]
+    [InlineData(new byte[] { 3 })]
+    [InlineData(new byte[] { 0, 0 })]
+    public async Task PhoneBye_WithoutAValidReason_IsAProtocolError(byte[] payload)
+    {
+        var (phone, session) = await AcceptedPhoneAsync();
+        using var _ = phone;
+
+        await phone.SendAsync(FrameType.Bye, payload);
+
+        var end = Assert.IsType<SessionEnd.Broken>(await EndOf(session));
+        Assert.IsType<InvalidDataException>(end.Error);
     }
 
     [Fact]
     public async Task SlowConsumer_TriggersRequestKeyframe()
     {
-        var (phone, _, request) = await PhoneAskingForConsentAsync();
+        var (phone, _) = await AcceptedPhoneAsync();
         using var __ = phone;
-        request.Allow();
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
 
         // Nobody reads Frames, so the queue (16) fills and the 17th frame is dropped.
-        await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(0, Idr));
+        await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(0, TestVideo.H264Key));
         for (var i = 1; i <= 16; i++)
         {
-            await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(i * 33_000L, Delta));
+            await phone.SendAsync(FrameType.Video, FakePhone.VideoPayload(i * 33_000L, TestVideo.H264Delta));
         }
 
-        Assert.Equal(FrameType.RequestKeyframe, (await phone.ReadAsync()).Type);
+        await AssertFrame(phone, FrameType.RequestKeyframe);
     }
 
-    [Fact]
-    public async Task Stop_SendsBye_AndEndsNormally()
+    [Theory]
+    [InlineData(ByeReason.Normal)]
+    [InlineData(ByeReason.DecoderFailed)]
+    public async Task Stop_SendsByeWithItsReason_AndEndsNormally(ByeReason reason)
     {
-        var (phone, session, request) = await PhoneAskingForConsentAsync();
+        var (phone, session) = await AcceptedPhoneAsync();
         using var _ = phone;
-        request.Allow();
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
 
-        session.Session.Stop();
+        session.Session.Stop(reason);
 
-        Assert.Equal(FrameType.Bye, (await phone.ReadAsync()).Type);
-        Assert.Null(await session.Ended.Task.WaitAsync(Timeout, Ct));
+        await AssertFrame(phone, FrameType.Bye, (byte)reason);
+        Assert.IsType<SessionEnd.Closed>(await EndOf(session));
     }
 
     [Fact]
     public async Task Stop_SendsQueuedInput_BeforeBye()
     {
-        var (phone, session, request) = await PhoneAskingForConsentAsync(input: true);
+        var (phone, session) = await AcceptedPhoneAsync(input: true);
         using var _ = phone;
-        request.Allow();
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
 
         Assert.True(session.Session.SendInput(new PointerMessage(PointerAction.Up, 1, 2)));
-        session.Session.Stop();
+        session.Session.Stop(ByeReason.Normal);
 
-        var pointer = await phone.ReadAsync();
-        Assert.Equal(FrameType.Pointer, pointer.Type);
-        Assert.Equal(new byte[] { 2, 0, 1, 0, 2 }, pointer.Payload);
-        Assert.Equal(FrameType.Bye, (await phone.ReadAsync()).Type);
-        Assert.Null(await session.Ended.Task.WaitAsync(Timeout, Ct));
+        await AssertFrame(phone, FrameType.Pointer, 2, 0, 1, 0, 2);
+        await AssertFrame(phone, FrameType.Bye, 0);
+        Assert.IsType<SessionEnd.Closed>(await EndOf(session));
     }
 
     [Fact]
     public async Task RequestKeyframe_ReachesPhone_AfterAccept()
     {
-        var (phone, session, request) = await PhoneAskingForConsentAsync();
+        var (phone, session) = await AcceptedPhoneAsync();
         using var _ = phone;
-        request.Allow();
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
 
         session.Session.RequestKeyframe();
 
-        Assert.Equal(FrameType.RequestKeyframe, (await phone.ReadAsync()).Type);
+        await AssertFrame(phone, FrameType.RequestKeyframe);
     }
 
     [Fact]
     public async Task SendInput_ReachesPhone_InOrder_WhenHelloAllowsInput()
     {
-        var (phone, session, request) = await PhoneAskingForConsentAsync(input: true);
+        var (phone, session) = await AcceptedPhoneAsync(input: true);
         using var _ = phone;
-        request.Allow();
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
 
         Assert.True(session.Session.SendInput(new PointerMessage(PointerAction.Down, 1, 2)));
         Assert.True(session.Session.SendInput(new ScrollMessage(3, 4, -5)));
         Assert.True(session.Session.SendInput(new NavMessage(NavAction.Home)));
 
-        var pointer = await phone.ReadAsync();
-        Assert.Equal(FrameType.Pointer, pointer.Type);
-        Assert.Equal(new byte[] { 0, 0, 1, 0, 2 }, pointer.Payload);
-        var scroll = await phone.ReadAsync();
-        Assert.Equal(FrameType.Scroll, scroll.Type);
-        Assert.Equal(new byte[] { 0, 3, 0, 4, 0xFF, 0xFB }, scroll.Payload);
-        var nav = await phone.ReadAsync();
-        Assert.Equal(FrameType.Nav, nav.Type);
-        Assert.Equal(new byte[] { 1 }, nav.Payload);
+        await AssertFrame(phone, FrameType.Pointer, 0, 0, 1, 0, 2);
+        await AssertFrame(phone, FrameType.Scroll, 0, 3, 0, 4, 0xFF, 0xFB);
+        await AssertFrame(phone, FrameType.Nav, 1);
     }
 
     [Fact]
     public async Task SendInput_Refused_WhenHelloInputIsFalse()
     {
-        var (phone, session, request) = await PhoneAskingForConsentAsync(input: false);
+        var (phone, session) = await AcceptedPhoneAsync(input: false);
         using var _ = phone;
-        request.Allow();
-        Assert.Equal(FrameType.Accept, (await phone.ReadAsync()).Type);
 
         Assert.False(session.Session.SendInput(new NavMessage(NavAction.Back)));
 
-        session.Session.Stop();
-        Assert.Equal(FrameType.Bye, (await phone.ReadAsync()).Type);
+        session.Session.Stop(ByeReason.Normal);
+        await AssertFrame(phone, FrameType.Bye, 0);
     }
 
     [Fact]
@@ -262,7 +348,7 @@ public class ReceiverServerTests : IAsyncLifetime
         Assert.False(session.Session.SendInput(new NavMessage(NavAction.Back)));
 
         request.Deny();
-        Assert.Equal(FrameType.Reject, (await phone.ReadAsync()).Type);
+        await AssertFrame(phone, FrameType.Reject, 1);
     }
 
     // Per-session probes: the first consent request and the end of the session.
@@ -272,7 +358,7 @@ public class ReceiverServerTests : IAsyncLifetime
         {
             Session = session;
             session.ConsentRequested += request => Consent.TrySetResult(request);
-            session.Ended += error => Ended.TrySetResult(error);
+            session.Ended += end => Ended.TrySetResult(end);
         }
 
         public ReceiverSession Session { get; }
@@ -280,7 +366,7 @@ public class ReceiverServerTests : IAsyncLifetime
         public TaskCompletionSource<ConsentRequest> Consent { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public TaskCompletionSource<Exception?> Ended { get; } =
+        public TaskCompletionSource<SessionEnd> Ended { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

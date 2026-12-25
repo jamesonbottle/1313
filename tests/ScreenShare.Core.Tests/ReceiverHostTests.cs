@@ -26,7 +26,7 @@ public class ReceiverHostTests
     {
         using var certificate = TlsCertificate.CreateSelfSigned();
         var advertiser = new FakeAdvertiser { FailUnregister = true };
-        var host = new ReceiverHost(certificate, advertiser);
+        var host = new ReceiverHost(certificate, TestVideo.BothDecoders, advertiser);
 
         host.Listen();
         await host.AdvertiseAsync();
@@ -43,7 +43,7 @@ public class ReceiverHostTests
         using var certificate = TlsCertificate.CreateSelfSigned();
         for (var i = 0; i < 100; i++)
         {
-            var server = new ReceiverServer(certificate);
+            var server = new ReceiverServer(certificate, TestVideo.BothDecoders);
             server.Start();
             await server.DisposeAsync();
         }

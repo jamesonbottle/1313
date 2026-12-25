@@ -6,119 +6,105 @@ namespace ScreenShare.Core.Tests;
 
 public class FrameQueueTests
 {
-    // SPS (0x67, type 7) + PPS (0x68, type 8) + IDR slice (0x65, type 5), 4-byte start codes.
-    private static readonly byte[] Idr =
-        [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 3];
+    private static AccessUnit Key(long pts) => new(pts, new byte[] { 1, 2 }, true);
 
-    // Non-IDR slice (0x41, type 1), 3-byte start code.
-    private static readonly byte[] Delta = [0, 0, 1, 0x41, 9];
-
-    // Parameter sets only, no slice.
-    private static readonly byte[] ParameterSetsOnly = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2];
-
-    private static VideoSample Sample(long pts, byte[] accessUnit) => new(pts, accessUnit);
-
-    [Fact]
-    public void DepthCountsWaitingFrames()
-    {
-        var queue = new FrameQueue(4);
-        queue.Offer(Sample(0, Idr));
-        queue.Offer(Sample(1, Delta));
-        Assert.Equal(2, queue.Depth);
-        Assert.Equal(4, queue.Capacity);
-
-        queue.Reader.TryRead(out _);
-        Assert.Equal(1, queue.Depth);
-    }
+    private static AccessUnit Delta(long pts) => new(pts, new byte[] { 1 }, false);
 
     private static long[] Drain(FrameQueue queue)
     {
         var pts = new List<long>();
-        while (queue.Reader.TryRead(out var sample))
+        while (queue.Reader.TryRead(out var unit))
         {
-            pts.Add(sample.PtsUs);
+            pts.Add(unit.PtsUs);
         }
 
         return pts.ToArray();
     }
 
     [Fact]
-    public void FirstIdr_IsAccepted_WithoutKeyframeRequest()
+    public void DepthAndCountersFollowTheFrames()
+    {
+        var queue = new FrameQueue(4);
+        queue.Offer(Key(0));
+        queue.Offer(Delta(1));
+        Assert.Equal(2, queue.Depth);
+        Assert.Equal(4, queue.Capacity);
+        Assert.Equal(2, queue.Received);
+        Assert.Equal(3, queue.Bytes);
+
+        queue.Reader.TryRead(out _);
+        Assert.Equal(1, queue.Depth);
+    }
+
+    [Fact]
+    public void FirstRandomAccessUnit_IsAccepted_WithoutKeyframeRequest()
     {
         var queue = new FrameQueue();
         var requests = 0;
         queue.KeyframeRequested += () => requests++;
 
-        queue.Offer(Sample(0, Idr));
-        queue.Offer(Sample(1, Delta));
+        queue.Offer(Key(0));
+        queue.Offer(Delta(1));
 
         Assert.Equal(new long[] { 0L, 1L }, Drain(queue));
         Assert.Equal(0, requests);
     }
 
     [Fact]
-    public void LeadingDeltaFrames_AreDropped_UntilIdr_WithOneRequest()
+    public void LeadingDeltaFrames_AreDropped_WithOneRequest()
     {
         var queue = new FrameQueue();
         var requests = 0;
         queue.KeyframeRequested += () => requests++;
 
-        queue.Offer(Sample(0, Delta));
-        queue.Offer(Sample(1, Delta));
+        queue.Offer(Delta(0));
+        queue.Offer(Delta(1));
         Assert.Empty(Drain(queue));
         Assert.Equal(1, requests);
 
-        queue.Offer(Sample(2, Idr));
-        queue.Offer(Sample(3, Delta));
+        queue.Offer(Key(2));
+        queue.Offer(Delta(3));
 
         Assert.Equal(new long[] { 2L, 3L }, Drain(queue));
         Assert.Equal(1, requests);
+        Assert.Equal(2, queue.Discarded);
     }
 
     [Fact]
-    public void WhenFull_DropsUntilNextIdr_AndRequestsKeyframeOnce()
+    public void WhenFull_DropsUntilTheNextRandomAccessUnit_AndRequestsOnce()
     {
         var queue = new FrameQueue(capacity: 3);
         var requests = 0;
         queue.KeyframeRequested += () => requests++;
 
-        queue.Offer(Sample(0, Idr));
-        queue.Offer(Sample(1, Delta));
-        queue.Offer(Sample(2, Delta));
-        queue.Offer(Sample(3, Delta)); // queue full: dropped, request raised
-        queue.Offer(Sample(4, Delta)); // still waiting for an IDR: dropped, no second request
+        queue.Offer(Key(0));
+        queue.Offer(Delta(1));
+        queue.Offer(Delta(2));
+        queue.Offer(Delta(3)); // queue full: dropped, request raised
+        queue.Offer(Delta(4)); // still waiting: dropped, no second request
 
         Assert.Equal(1, requests);
         Assert.Equal(new long[] { 0L, 1L, 2L }, Drain(queue));
 
-        queue.Offer(Sample(5, Delta)); // consumer caught up but decoder needs an IDR first
-        queue.Offer(Sample(6, Idr));
-        queue.Offer(Sample(7, Delta));
+        queue.Offer(Delta(5)); // consumer caught up, but the chain is broken
+        queue.Offer(Key(6));
+        queue.Offer(Delta(7));
 
         Assert.Equal(new long[] { 6L, 7L }, Drain(queue));
         Assert.Equal(1, requests);
+        Assert.Equal(1, queue.KeyframeRequests);
     }
 
     [Fact]
-    public void ParameterSetsWithoutSlice_AreNotAKeyframe()
-    {
-        var queue = new FrameQueue();
-
-        queue.Offer(Sample(0, ParameterSetsOnly));
-
-        Assert.Empty(Drain(queue));
-    }
-
-    [Fact]
-    public void IdrDroppedBecauseQueueIsFull_RequestsAgain()
+    public void RandomAccessUnitDroppedBecauseQueueIsFull_RequestsAgain()
     {
         var queue = new FrameQueue(capacity: 1);
         var requests = 0;
         queue.KeyframeRequested += () => requests++;
 
-        queue.Offer(Sample(0, Idr));
-        queue.Offer(Sample(1, Delta)); // full: dropped, request 1
-        queue.Offer(Sample(2, Idr)); // IDR but still full: dropped, request 2
+        queue.Offer(Key(0));
+        queue.Offer(Delta(1)); // full: dropped, request 1
+        queue.Offer(Key(2)); // a keyframe but still full: dropped, request 2
 
         Assert.Equal(2, requests);
         Assert.Equal(new long[] { 0L }, Drain(queue));
@@ -128,7 +114,7 @@ public class FrameQueueTests
     public async Task Complete_EndsTheReader()
     {
         var queue = new FrameQueue();
-        queue.Offer(Sample(0, Idr));
+        queue.Offer(Key(0));
 
         queue.Complete();
 

@@ -5,7 +5,6 @@ using ScreenShare.App.Input;
 using ScreenShare.App.Playback;
 using ScreenShare.App.ViewModels;
 using ScreenShare.App.Views;
-using ScreenShare.Core.Display;
 using ScreenShare.Core.Net;
 using ScreenShare.Core.Protocol;
 
@@ -35,17 +34,25 @@ public sealed partial class MainWindow : Window
     public void Attach(ReceiverSession session)
     {
         session.ConsentRequested += request => DispatcherQueue.TryEnqueue(() => _ = AskAsync(session, request));
-        session.Ended += _ => DispatcherQueue.TryEnqueue(() =>
+        session.Ended += end => DispatcherQueue.TryEnqueue(() => OnEnded(session, end));
+    }
+
+    private void OnEnded(ReceiverSession session, SessionEnd end)
+    {
+        StopPlayback(session);
+        ViewModel.ShowWaiting();
+
+        // null keeps what is there: the end that follows a decoder failure has nothing to add to it.
+        if (SessionEndText.For(end) is { } problem)
         {
-            StopPlayback(session);
-            ViewModel.ShowWaiting();
-        });
+            ViewModel.ShowProblem(problem);
+        }
     }
 
     private void StartPlayback(ReceiverSession session)
     {
         // The phone may have left already; its Ended has then run or is queued.
-        if (session.Frames.Reader.Completion.IsCompleted || session.Hello is not { } hello)
+        if (session.Hello is not { } hello || session.Frames.Reader.Completion.IsCompleted)
         {
             return;
         }
@@ -58,29 +65,28 @@ public sealed partial class MainWindow : Window
         // Control is off at every session start and offered only when the phone allowed it.
         ControlSwitch.IsOn = false;
         ControlSwitch.Visibility = hello.Input ? Visibility.Visible : Visibility.Collapsed;
-        var video = new VideoShape(hello.Width, hello.Height);
+        var video = hello.Video.Shape;
         _capture.Attach(session, video);
         var playback = new VideoPlayback(Video, session, hello);
         playback.Playing += () => ShowBadge("Playing");
         playback.Recovering += () => ShowBadge("Recovering");
         playback.GaveUp += message =>
         {
-            ViewModel.ShowError(message);
-            ShowBadge(message);
-            EndSession(session);
+            ViewModel.ShowProblem(message);
+            EndSession(session, ByeReason.DecoderFailed);
         };
         _playback = playback;
         playback.Start();
-        _stats.Start(session.Frames, session.Audio, hello.Audio, playback);
+        _stats.Start(session.Frames, session.Audio, hello, playback);
         _videoWindow.Show(video);
         Info.Visibility = Visibility.Collapsed;
     }
 
     // Detach first: the pointer Up it queues must go out before Bye.
-    private void EndSession(ReceiverSession session)
+    private void EndSession(ReceiverSession session, ByeReason reason)
     {
         _capture.Detach();
-        session.Stop();
+        session.Stop(reason);
     }
 
     private void OnFullscreenKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -108,7 +114,7 @@ public sealed partial class MainWindow : Window
     {
         if (_playingSession is { } session)
         {
-            EndSession(session);
+            EndSession(session, ByeReason.Normal);
         }
     }
 
