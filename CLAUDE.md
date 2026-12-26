@@ -23,48 +23,54 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
 - [ ] M13 Keyboard input from the PC (plan only) - text and editing keys typed on the PC reach the focused field on the phone
   - PC - KeyDown and CharacterReceived on the player while Control is on; new frame types in PROTOCOL.md; F11 and Esc stay local; TLS only, as other input; phone side is 1414 M13
 - [x] M15 Opus audio - Hello `audio.codec`, Opus packets to the system decoder (MFAudioFormat_Opus); CI smoke with an Opus tone on a runner with no sound device, so decoding is not proven; not checked on devices; phone side is 1414 M15
-- [ ] M16 HEVC video (plan only) - H.265 as a choice beside H.264, which stays the default and the fallback; phone side is 1414 M16
-  - Order - last, on top of the working app: after the open device checks and M13
-  - Unchanged - with HEVC not chosen, both apps send the same bytes as today
-  - Protocol - Hello optional `hevc` (bool, absent = false: phone wants HEVC and can encode it at this size and fps); Accept payload empty = H.264, one byte 01 = HEVC, 01 only if `hevc` was true; any other payload = protocol error; `proto` stays 1; a Video frame stays one access unit, HEVC with VPS, SPS and PPS before every keyframe; change both PROTOCOL.md copies
-  - Old and new apps - old PC ignores `hevc` and sends an empty Accept; old phone never sends `hevc`; both pairs stream H.264
-  - Decoder - optional Windows codec pack, not on every device; App asks CodecQuery (CodecSubtypes.VideoFormatHevc) at launch and passes a Func<bool> through ReceiverHost, ReceiverServer and ReceiverSession (Core stays free of WinRT); false = empty Accept
-  - Unverified, try first - MediaStreamSource with VideoEncodingProperties.CreateHevc taking Annex B with in-band parameter sets (the Media Foundation decoder documents that input; the WinRT path does not); if it fails, try the MFVideoFormat_HEVC subtype by GUID, as done for Opus
-  - Failing decoder - an HEVC session that ends through VideoPlayback.GaveUp turns HEVC off until the app restarts; the message says to reconnect
-  - Timing - set the codec before ConsentRequested is raised: MainWindow starts playback from session.Frames right after Allow
-  - NAL - new Playback/NalUnits.cs is the one reader of NAL headers and replaces FrameQueue.ContainsIdr; HEVC type = (byte >> 1) & 0x3F, keyframe = 16 to 21; FrameQueue and DecoderGate take the codec; the H.264 check never matches HEVC, so every frame would be dropped without an error
-  - Rewrite list - every part HEVC can touch, from a code read at 578d177; per the Rewrite rule each is redesigned for two codecs, not patched; recheck after M13, which changes the session code first
-    - Protocol/VideoCodec.cs - new: H264, Hevc
-    - Protocol/HelloMessage.cs - new `Hevc` member, last, default false; Parse takes only a JSON boolean; Serialize writes `hevc` only when true
-    - Protocol/VideoSample.cs - parsing is codec-neutral; only its comment says H.264
-    - Playback/NalUnits.cs - new; the codec is passed in, never guessed from the bytes: H.264 slice 0x41 reads as HEVC VPS (32) and 0x21 as a HEVC keyframe (16)
-    - Playback/FrameQueue.cs - static ContainsIdr (NAL 5) goes; the queue is built with a codec, default H.264
-    - Playback/DecoderGate.cs - calls FrameQueue.ContainsIdr statically; built with a codec
-    - Playback/PlaybackTimeline.cs - with audio, the offset follows the least delayed sample of either stream, 80 ms margin; if HEVC video lags audio by more, its frames may be stamped late and dropped; measure before changing
-    - Net/ReceiverSession.cs - builds FrameQueue in the constructor and again only for audio; build it after every Hello with the codec; expose the codec; choose it before ConsentRequested; Accept carries 01 for HEVC
-    - Net/ReceiverServer.cs, Net/ReceiverHost.cs - pass the Func<bool> down, default false
-    - App.xaml.cs - CodecQuery at launch; a query that throws means false and must not stop Listen (one try block covers startup now); holds the "HEVC off" flag, read on thread-pool threads
-    - MainWindow.xaml.cs, ViewModels/MainViewModel.cs - GaveUp has to set that flag; existing defect: the GaveUp message is overwritten at once (the Ended handler hides the badge and ShowWaiting replaces the status), so "reconnect" would never be read
-    - Playback/VideoPlayback.cs - give the codec to every DecoderRun, restarts included; a decoder that takes frames, shows nothing and raises no MediaFailed never reaches GaveUp, so HEVC needs a no-picture timeout
-    - Playback/DecoderRun.cs - CreateH264 is hard-coded; choose by codec, 8-bit Main profile
-    - Views/StatsPanel.cs, Stats/StatsSample.cs, Stats/StatsReport.cs - take the codec name; "H.264" is a literal in StatsReport
-    - Display/VideoShape.cs, Display/WindowSizing.cs, Input/PointerMapper.cs, Views/VideoWindow.cs - use the Hello size, not the decoded one; a decoder that shows uncropped padding would give an edge strip and shifted taps; no change unless a device check shows it
-    - docs/PROTOCOL.md (both copies) - frame table (Accept payload, Video), Hello JSON, Session flow step 3, Video format
-    - README.md - names no codec today; Requires gains the optional HEVC codec pack
-    - CLAUDE.md - Pipeline, Decisions, Files, Gotchas say H.264 or IDR
-    - tests/smoke/smoke.ps1 - splits at NAL 9 with `-band 31`; expects Accept length 0; waits for `^H\.264` in the stats; checks the window shape against 288x640, so clip.h265 needs that size
-  - Also hardcoded - found by a whole-repo search for H.264, NAL types and IDR; adds to the Rewrite list
-    - Playback/FrameQueue.cs - `IdrNalType = 5` and the mask `& 0x1F` move into NalUnits; names and comments say "keyframe", not "IDR" (HEVC keyframes include CRA)
-    - Playback/DecoderGate.cs, Net/ReceiverSession.cs (RequestKeyframe) - comments say IDR
-    - H.264 test bytes (0x67, 0x68, 0x65, 0x41) - in FrameQueueTests, DecoderGateTests, PlaybackTimelineTests, PlainTransportTests and ReceiverServerTests; they stay as the H.264 cases, HEVC cases go beside them
-    - tests/smoke/smoke.ps1 - the path `clip.h264` is a literal; `$codecName` means the audio codec, so the video codec needs its own variable
-    - Numbers - no PC value is specific to H.264: queue sizes count frames; the 8 MiB frame cap and the Hello limits hold for any codec
-  - No change found - FrameCodec, FrameType, Frame, AudioFormat, AudioSample, AudioQueue, RestartBudget, InputMessage, PairingCode, Outbox (Post already takes a payload), ConsentRequest, TlsCertificate, ConsentDialog, PointerCapture, TouchTracker, WheelAccumulator, DnsSdAdvertiser, SingleInstance, project files
-  - Size limits - Microsoft lists 48x48 to 4096x2304 for both the H.264 and the HEVC decoder; a video taller than 2304 (typed size) is unchecked for either
-  - Tests - HEVC byte vectors in FrameQueueTests and DecoderGateTests (VPS 40 01, SPS 42 01, PPS 44 01, IDR 26 01 or 28 01, CRA 2A 01, delta 02 01); `hevc` in HelloMessageTests; offer x decoder with the Accept payload in ReceiverServerTests and PlainTransportTests (only the frame type is checked now); StatsReportTests
-  - CI - `smoke.ps1 -Hevc` with tests/smoke/clip.h265 (libx265 with aud=1, bframes=0, keyint=30, open-gop=0, repeat-headers=1; split at NAL 35); read the Accept length (assumed 0 now), send the clip the PC asked for and log which; `*.h265 binary` in .gitattributes; a fourth smoke step in ci.yml
-  - CI limit - HEVC decoding is proven only if the log shows the runner answered HEVC; Microsoft lists no supported server for the HEVC decoder and windows-latest is a server image, so expect H.264
-  - Device checks - PC with and without the decoder; automatic and typed sizes, including one not a multiple of 8 (486x1080) and one taller than 2304; picture edges and taps there; colours against H.264; 60 fps; with audio (lip sync, shown fps); rotation; still screen; control; render lag against H.264; old app with new, both ways
+- [ ] M16 HEVC video (plan only) - H.265 opt-in; H.264 default and fallback; phone side is 1414 M16
+  - Order - after open device checks and M13; recheck lists then
+  - Method - new behaviour written from 0; each file under Rewrite is replaced whole (new design, old deleted), never patched
+  - Scope - no whole-program rewrite; Rewrite covers about 1,300 of 3,000 source lines
+  - Invariant - HEVC not chosen = same bytes on the wire as today
+  - Wire (both PROTOCOL.md copies)
+    - Hello `hevc` - optional bool, absent = false; true = phone wants HEVC and can encode it at this size and fps
+    - Accept - empty = H.264; `01` = HEVC, only if `hevc`; else protocol error
+    - Video - one access unit per frame; HEVC: VPS, SPS, PPS before every keyframe
+    - `proto` 1; old app with new = H.264
+  - NAL
+    - HEVC type `(b >> 1) & 0x3F`; keyframe 16-21 (includes CRA); VPS, SPS, PPS 32-34; AUD 35
+    - Codec passed in, never sniffed (H.264 `41` reads as HEVC VPS, `21` as keyframe)
+    - H.264 checks never match HEVC: every frame dropped, no error
+  - New
+    - Protocol/VideoCodec.cs - `H264`, `Hevc`
+    - Playback/NalUnits.cs - only NAL reader; keyframe test per codec
+    - tests/smoke/clip.h265 - 288x640; libx265 `aud=1 bframes=0 keyint=30 open-gop=0 repeat-headers=1`
+  - Rewrite, Core
+    - Protocol/HelloMessage.cs - `Hevc`, last, default false; JSON boolean only; written only when true
+    - Playback/FrameQueue.cs - codec in constructor, default H.264; keyframe from NalUnits; "IDR" → "keyframe"
+    - Playback/DecoderGate.cs - codec in constructor, default H.264
+    - Net/ReceiverSession.cs - property `CanDecodeHevc`, set inside SessionStarted; codec chosen after Hello, before ConsentRequested; FrameQueue built after every Hello; codec exposed; Accept payload
+    - Stats/StatsSample.cs, Stats/StatsReport.cs - codec name replaces the "H.264" literal
+  - Rewrite, App
+    - Playback/DecoderRun.cs - `CreateH264` or `CreateHevc` (8-bit Main profile)
+      - Keep - RealTimePlayback, IsLive, BufferTime 0, video waits for audio, cancel before dispose, no exception leaves the async handler
+    - Playback/VideoPlayback.cs - codec to every DecoderRun, restarts included; HEVC no-picture timeout (a silent decoder raises no MediaFailed)
+      - Keep - RestartBudget, old run released first, keyframe request, stale events ignored
+    - App.xaml.cs - CodecQuery (`CodecSubtypes.VideoFormatHevc`) at launch, outside the listen `try`, failure = false; sets `CanDecodeHevc` per session; "HEVC off" flag until restart (read on pool threads)
+      - Keep - single instance, listen then advertise, bounded shutdown
+    - MainWindow.xaml.cs, ViewModels/MainViewModel.cs - GaveUp on HEVC sets "HEVC off", message says reconnect; error stays visible (today's defect: Ended → ShowWaiting overwrites it)
+      - Keep - one consent dialog, closed if the phone leaves; no playback for a phone already gone; pointer detached before Bye; Control off each session; no double-click fullscreen with Control on
+    - Views/StatsPanel.cs - passes the codec name
+  - Rewrite, smoke test
+    - tests/smoke/smoke.ps1 - `-Hevc`: reads the Accept length (assumes 0 today), sends the clip the PC asked for, logs which; splits at NAL 35; stats regex per codec; video codec variable separate from `$codecName` (audio)
+  - Edit - VideoSample.cs comment; ci.yml fourth smoke step; .gitattributes `*.h265 binary`; README (HEVC codec pack); CLAUDE.md Pipeline, Decisions, Files, Gotchas
+  - Keep - all other files, ReceiverServer and ReceiverHost included
+  - Verify first
+    - `CreateHevc` on MediaStreamSource with Annex B and in-band parameter sets - undocumented; fallback: MFVideoFormat_HEVC subtype by GUID
+    - HEVC decoder - optional Windows codec pack; 48x48 to 4096x2304 (H.264 the same); typed sizes over 2304 unchecked
+    - PlaybackTimeline - 80 ms margin; measure HEVC video against audio before changing
+    - Display/, PointerMapper, VideoWindow - use the Hello size; check for decoder padding at the edges
+  - Tests - existing H.264 cases stay, as the check on the rewrite
+    - HEVC vectors in FrameQueueTests, DecoderGateTests - VPS `40 01`, SPS `42 01`, PPS `44 01`, IDR `26 01` or `28 01`, CRA `2A 01`, delta `02 01`
+    - HelloMessageTests - `hevc`; ReceiverServerTests, PlainTransportTests - offer x decoder, Accept payload; StatsReportTests - codec name
+  - CI limit - windows-latest is a server image and Microsoft lists no server for the HEVC decoder: expect the H.264 answer; HEVC decoding is proven only if the log says HEVC
+  - Device checks - PC with and without the decoder; automatic and typed sizes (486x1080, over 2304); edges and taps; colours; 60 fps; audio (lip sync, shown fps); rotation; still screen; control; render lag; old app with new, both ways
 
 ## Rules
 
