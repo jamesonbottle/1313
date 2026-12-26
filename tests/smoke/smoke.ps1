@@ -1,5 +1,5 @@
 # Boots the published app, plays the part of a phone, and checks that video starts to play.
-param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus)
+param([string]$AppPath = 'artifacts/app/ScreenShare.App.exe', [switch]$Audio, [switch]$Opus, [switch]$Hevc)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
@@ -36,12 +36,13 @@ function Send-Frame([byte]$Type, [byte[]]$Payload) {
     $tls.Flush()
 }
 
-# Splits the Annex B clip at access unit delimiters (NAL type 9).
-function Get-AccessUnits {
-    $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/clip.h264")
+# Splits an Annex B clip at access unit delimiters (NAL type 9 in H.264, 35 in HEVC).
+function Get-AccessUnits([string]$Clip) {
+    $isHevc = $Clip -like '*.h265'
+    $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/$Clip")
     $starts = for ($i = 0; $i -lt $bytes.Length - 4; $i++) {
         if ($bytes[$i] -eq 0 -and $bytes[$i + 1] -eq 0 -and $bytes[$i + 2] -eq 0 -and $bytes[$i + 3] -eq 1 -and
-            ($bytes[$i + 4] -band 31) -eq 9) { $i }
+            $(if ($isHevc) { (($bytes[$i + 4] -shr 1) -band 63) -eq 35 } else { ($bytes[$i + 4] -band 31) -eq 9 })) { $i }
     }
     for ($k = 0; $k -lt $starts.Count; $k++) {
         $end = if ($k + 1 -lt $starts.Count) { $starts[$k + 1] } else { $bytes.Length }
@@ -77,7 +78,6 @@ function Get-Pts([double]$Microseconds) {
 try {
     Wait-Element '^Waiting for a phone$' | Out-Null
     $port = [int]((Wait-Element '^Port \d+$').Current.Name -replace 'Port ', '')
-    $units = @(Get-AccessUnits)
 
     # A second copy must leave at once, or the PC is advertised twice.
     $second = Start-Process $AppPath -PassThru
@@ -94,6 +94,7 @@ try {
     $tls = [Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
     $tls.AuthenticateAsClient('screenshare')
     $hello = '{"proto":1,"name":"CI phone","width":288,"height":640,"fps":30,"input":false,"nonce":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"}'
+    if ($Hevc) { $hello = $hello.TrimEnd('}') + ',"hevc":true}' }
     if ($Audio) {
         $hello = $hello.TrimEnd('}') + ',"audio":{"sampleRate":48000,"channels":2,"bitrate":128000}}'
         $tones = @(Get-AudioFrames)
@@ -121,7 +122,18 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     $allow = Wait-Element '^Allow$'
     $allow.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     if ($tls.ReadByte() -ne 2) { throw 'PC did not send Accept' }
-    $tls.ReadExactly([byte[]]::new(4), 0, 4) # its empty length
+    $length = [byte[]]::new(4)
+    $tls.ReadExactly($length, 0, 4)
+    # Empty = H.264; one byte 01 = HEVC, which only a PC with the decoder answers.
+    $videoCodec = 'H\.264'
+    $clip = 'clip.h264'
+    if ($length[3] -ne 0) {
+        if (-not $Hevc -or $length[3] -ne 1 -or $tls.ReadByte() -ne 1) { throw 'PC sent an unexpected Accept' }
+        $videoCodec = 'HEVC'
+        $clip = 'clip.h265'
+    }
+    if ($Hevc) { Write-Host "Asked for HEVC, the PC answered $($videoCodec.Replace('\', ''))" }
+    $units = @(Get-AccessUnits $clip)
 
     $script:sent = 0
     $script:heard = 0
@@ -142,7 +154,7 @@ public struct RECT { public int Left, Top, Right, Bottom; }
     Write-Host "Video playing after $($script:sent) frames"
 
     # The stats panel fills once a second; the log shows what this machine's player reports.
-    $stats = Wait-Element '(?s)^H\.264 .* to decoder [1-9]' 15 -While $feed
+    $stats = Wait-Element "(?s)^$videoCodec .* to decoder [1-9]" 15 -While $feed
     Write-Host "Stats panel:`n$($stats.Current.Name)"
 
     # Video must keep flowing next to audio, not only start: watch it for a few more seconds.

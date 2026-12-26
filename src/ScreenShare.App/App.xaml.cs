@@ -3,6 +3,8 @@ using ScreenShare.App.Discovery;
 using ScreenShare.App.ViewModels;
 using ScreenShare.Core.Net;
 
+using Windows.Media.Core;
+
 namespace ScreenShare.App;
 
 public partial class App : Application
@@ -12,6 +14,10 @@ public partial class App : Application
     private TlsCertificate? _certificate;
     private ReceiverHost? _host;
     private MainWindow? _window;
+
+    // Read on thread-pool threads when a session starts.
+    private volatile bool _hevcDecoder;
+    private volatile bool _hevcFailed;
 
     public App() => InitializeComponent();
 
@@ -24,15 +30,20 @@ public partial class App : Application
         }
 
         var viewModel = new MainViewModel(DnsSdAdvertiser.InstanceName);
-        _window = new MainWindow(viewModel);
+        _window = new MainWindow(viewModel, () => _hevcFailed = true);
         _window.Closed += (_, _) => Shutdown();
         _window.Activate();
+        _ = FindHevcDecoderAsync(); // not awaited: listening must not wait for it
 
         try
         {
             _certificate = TlsCertificate.CreateSelfSigned();
             _host = new ReceiverHost(_certificate, new DnsSdAdvertiser());
-            _host.SessionStarted += _window.Attach;
+            _host.SessionStarted += session =>
+            {
+                session.CanDecodeHevc = _hevcDecoder && !_hevcFailed;
+                _window.Attach(session);
+            };
             _host.Listen();
             viewModel.ShowWaiting(_host.Port);
             await _host.AdvertiseAsync();
@@ -40,6 +51,21 @@ public partial class App : Application
         catch (Exception ex)
         {
             viewModel.ShowError(ex.Message);
+        }
+    }
+
+    // HEVC comes with an optional Windows codec pack. Unknown = none, and phones are asked for H.264.
+    private async Task FindHevcDecoderAsync()
+    {
+        try
+        {
+            var found = await new CodecQuery().FindAllAsync(
+                CodecKind.Video, CodecCategory.Decoder, CodecSubtypes.VideoFormatHevc);
+            _hevcDecoder = found.Count > 0;
+        }
+        catch (Exception)
+        {
+            _hevcDecoder = false;
         }
     }
 

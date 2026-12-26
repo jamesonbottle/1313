@@ -10,20 +10,20 @@ public sealed class FrameQueue
 
     // With audio, frames wait here for it: room for AudioQueue.Patience at 120 fps.
     public const int AudioCapacity = 64;
-    private const int IdrNalType = 5;
-
     private readonly Channel<VideoSample> _channel;
 
-    // Decoding must start on an IDR, so a new queue waits for one.
+    // Decoding must start on a keyframe, so a new queue waits for one.
     private bool _waitingForKeyframe = true;
     private bool _keyframeRequested;
     private long _received;
     private long _bytes;
     private long _discarded;
     private long _keyframeRequests;
+    private readonly VideoCodec _codec;
 
-    public FrameQueue(int capacity = DefaultCapacity)
+    public FrameQueue(int capacity = DefaultCapacity, VideoCodec codec = VideoCodec.H264)
     {
+        _codec = codec;
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         Capacity = capacity;
         _channel = Channel.CreateBounded<VideoSample>(new BoundedChannelOptions(capacity)
@@ -49,7 +49,7 @@ public sealed class FrameQueue
 
     public long Bytes => Interlocked.Read(ref _bytes);
 
-    // Frames not queued: waiting for an IDR after a drop, or the queue was full.
+    // Frames not queued: waiting for a keyframe after a drop, or the queue was full.
     public long Discarded => Interlocked.Read(ref _discarded);
 
     public long KeyframeRequests => Interlocked.Read(ref _keyframeRequests);
@@ -61,7 +61,7 @@ public sealed class FrameQueue
 
         if (_waitingForKeyframe)
         {
-            if (!ContainsIdr(sample.AccessUnit.Span))
+            if (!NalUnits.HasKeyframe(sample.AccessUnit.Span, _codec))
             {
                 Interlocked.Increment(ref _discarded);
                 RequestKeyframeOnce();
@@ -92,27 +92,5 @@ public sealed class FrameQueue
         _keyframeRequested = true;
         Interlocked.Increment(ref _keyframeRequests);
         KeyframeRequested?.Invoke();
-    }
-
-    private static ReadOnlySpan<byte> StartCode => [0, 0, 1];
-
-    // Annex B scan: a NAL unit follows each 00 00 01; its type is the low 5 bits of the next byte.
-    public static bool ContainsIdr(ReadOnlySpan<byte> accessUnit)
-    {
-        while (true)
-        {
-            var at = accessUnit.IndexOf(StartCode);
-            if (at < 0 || at + 3 >= accessUnit.Length)
-            {
-                return false;
-            }
-
-            if ((accessUnit[at + 3] & 0x1F) == IdrNalType)
-            {
-                return true;
-            }
-
-            accessUnit = accessUnit[(at + 3)..];
-        }
     }
 }

@@ -186,4 +186,24 @@ public class HelloMessageTests
     {
         Assert.Throws<InvalidDataException>(() => HelloMessage.Parse(Encoding.UTF8.GetBytes(text)));
     }
+
+    [Fact]
+    public void Hevc_IsReadAndWrittenOnlyWhenOffered()
+    {
+        var plain = new HelloMessage("Pixel 9", 1920, 1080, 30, false, new byte[16]);
+        var offer = plain with { Hevc = true };
+
+        Assert.DoesNotContain("hevc", Encoding.UTF8.GetString(plain.Serialize()));
+        Assert.False(HelloMessage.Parse(plain.Serialize()).Hevc);
+        Assert.True(HelloMessage.Parse(offer.Serialize()).Hevc);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("\"true\"")]
+    public void Hevc_MustBeABoolean(string rawJson)
+    {
+        Assert.Throws<InvalidDataException>(() => HelloMessage.Parse(WithField("hevc", rawJson)));
+    }
 }

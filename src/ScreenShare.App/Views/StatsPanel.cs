@@ -42,7 +42,8 @@ internal sealed class StatsPanel
             playback.Lag,
             format?.Bitrate,
             audio.Received,
-            format?.Codec == AudioCodec.Opus ? "Opus" : "AAC");
+            format?.Codec == AudioCodec.Opus ? "Opus" : "AAC",
+            playback.Codec);
         _last = _read();
         _text.Text = "";
         _text.Visibility = Visibility.Visible;

@@ -11,6 +11,7 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
     private int _port;
 
     private bool _unencrypted;
+    private string? _error;
 
     public string PcName { get; } = pcName;
 
@@ -49,11 +50,16 @@ public sealed partial class MainViewModel(string pcName) : ObservableObject
         ShowWaiting();
     }
 
-    public void ShowWaiting() => Status = _port == 0 ? "Not listening" : "Waiting for a phone";
+    // An error stays on screen until the next phone asks to connect.
+    public void ShowWaiting() => Status = _error ?? (_port == 0 ? "Not listening" : "Waiting for a phone");
 
-    public void ShowConsent(string phoneName) => Status = $"{phoneName} wants to connect";
+    public void ShowConsent(string phoneName)
+    {
+        _error = null;
+        Status = $"{phoneName} wants to connect";
+    }
 
     public void ShowConnected(string phoneName) => Status = $"Connected to {phoneName}. Waiting for video…";
 
-    public void ShowError(string message) => Status = message;
+    public void ShowError(string message) => Status = _error = message;
 }

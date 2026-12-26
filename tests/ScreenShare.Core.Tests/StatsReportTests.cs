@@ -1,3 +1,4 @@
+using ScreenShare.Core.Protocol;
 using ScreenShare.Core.Stats;
 using Xunit;
 
@@ -31,5 +32,11 @@ public sealed class StatsReportTests
         Assert.Contains("shown not reported", text);
         Assert.Contains("render lag not reported", text);
         Assert.Contains("in 0 fps", text);
+    }
+
+    [Fact]
+    public void TheCodecIsNamed()
+    {
+        Assert.StartsWith("HEVC ", StatsReport.Format(Start, Start with { Codec = VideoCodec.Hevc }));
     }
 }

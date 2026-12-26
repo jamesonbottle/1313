@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ScreenShare.Core.Protocol;
 
-public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null)
+public sealed record HelloMessage(string Name, int Width, int Height, int Fps, bool Input, byte[] Nonce, AudioFormat? Audio = null, bool Hevc = false)
 {
     public const int ProtoVersion = 1;
     public const int NonceSize = 16;
@@ -47,18 +47,8 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
                 throw Invalid("Hello fps is out of range.");
             }
 
-            var input = false;
-            if (root.TryGetProperty("input", out var inputElement))
-            {
-                input = inputElement.ValueKind switch
-                {
-                    JsonValueKind.True => true,
-                    JsonValueKind.False => false,
-                    _ => throw Invalid("Hello field 'input' must be a boolean."),
-                };
-            }
-
-            return new HelloMessage(name, width, height, fps, input, ReadNonce(root), ReadAudio(root));
+            return new HelloMessage(
+                name, width, height, fps, ReadFlag(root, "input"), ReadNonce(root), ReadAudio(root), ReadFlag(root, "hevc"));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
@@ -79,6 +69,11 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
             writer.WriteNumber("fps", Fps);
             writer.WriteBoolean("input", Input);
             writer.WriteString("nonce", Convert.ToHexStringLower(Nonce));
+            if (Hevc)
+            {
+                writer.WriteBoolean("hevc", true);
+            }
+
             if (Audio is { } audio)
             {
                 writer.WriteStartObject("audio");
@@ -117,6 +112,22 @@ public sealed record HelloMessage(string Name, int Width, int Height, int Fps, b
         }
 
         return element.GetString()!;
+    }
+
+    // Optional; absent = false.
+    private static bool ReadFlag(JsonElement root, string key)
+    {
+        if (!root.TryGetProperty(key, out var element))
+        {
+            return false;
+        }
+
+        return element.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw Invalid($"Hello field '{key}' must be a boolean."),
+        };
     }
 
     // Absent = no audio.

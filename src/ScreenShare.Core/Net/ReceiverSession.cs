@@ -25,8 +25,14 @@ public sealed class ReceiverSession
         Frames = NewFrameQueue(FrameQueue.DefaultCapacity);
     }
 
-    // Replaced once, on a Hello with audio, before ConsentRequested.
+    // Replaced once, on Hello, before ConsentRequested.
     public FrameQueue Frames { get; private set; }
+
+    // Set before RunAsync: whether this PC can decode HEVC.
+    public bool CanDecodeHevc { get; set; }
+
+    // What Accept will name; chosen on Hello, before ConsentRequested.
+    public VideoCodec Codec { get; private set; }
 
     // Stays empty when Hello announced no audio.
     public AudioQueue Audio { get; } = new();
@@ -43,7 +49,7 @@ public sealed class ReceiverSession
     // Queues a control frame; frames go out in the order queued. false = refused or session over.
     public bool SendInput(InputMessage message) => InputAllowed && _outbox.Post(message.Type, message.ToPayload());
 
-    // Asks the phone for an IDR (after a decode error). No-op unless accepted.
+    // Asks the phone for a keyframe (after a decode error). No-op unless accepted.
     public void RequestKeyframe()
     {
         if (Accepted)
@@ -109,7 +115,7 @@ public sealed class ReceiverSession
 
     private FrameQueue NewFrameQueue(int capacity)
     {
-        var frames = new FrameQueue(capacity);
+        var frames = new FrameQueue(capacity, Codec);
         frames.KeyframeRequested += () => _outbox.Post(FrameType.RequestKeyframe);
         return frames;
     }
@@ -123,10 +129,8 @@ public sealed class ReceiverSession
         }
 
         Hello = hello;
-        if (hello.Audio is not null)
-        {
-            Frames = NewFrameQueue(FrameQueue.AudioCapacity);
-        }
+        Codec = hello.Hevc && CanDecodeHevc ? VideoCodec.Hevc : VideoCodec.H264;
+        Frames = NewFrameQueue(hello.Audio is null ? FrameQueue.DefaultCapacity : FrameQueue.AudioCapacity);
 
         var code = _certSha256 is null ? null : PairingCode.Compute(_certSha256, hello.Nonce);
         var request = new ConsentRequest(hello.Name, code);
@@ -162,7 +166,7 @@ public sealed class ReceiverSession
         }
 
         // Posted before Accepted is set, so no control frame can overtake it.
-        _outbox.Post(FrameType.Accept);
+        _outbox.Post(FrameType.Accept, Codec == VideoCodec.Hevc ? new byte[] { 1 } : Array.Empty<byte>());
         Accepted = true;
         await ReceiveLoopAsync(read, ct);
     }

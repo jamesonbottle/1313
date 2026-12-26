@@ -2,11 +2,11 @@ using ScreenShare.Core.Protocol;
 
 namespace ScreenShare.Core.Playback;
 
-// What one decoder run is fed: nothing before the first video IDR, then every frame with its timestamp.
+// What one decoder run is fed: nothing before the first video keyframe, then every frame with its timestamp.
 // Video alone is stamped with local time: the phone's clock drifts from the PC's and a live renderer drops
 // late samples. With audio both streams go through one PlaybackTimeline instead, or they would drift apart.
 // One instance per decoder run. Audio and video may be admitted from different threads.
-public sealed class DecoderGate(PlaybackTimeline? shared = null)
+public sealed class DecoderGate(PlaybackTimeline? shared = null, VideoCodec codec = VideoCodec.H264)
 {
     private readonly Lock _lock = new();
     private TimeSpan? _origin;
@@ -16,7 +16,7 @@ public sealed class DecoderGate(PlaybackTimeline? shared = null)
     // now = any monotonic clock. Timestamps start near zero and are strictly increasing per stream.
     public bool TryAdmit(VideoSample sample, TimeSpan now, out TimeSpan timestamp, out bool keyframe)
     {
-        keyframe = FrameQueue.ContainsIdr(sample.AccessUnit.Span);
+        keyframe = NalUnits.HasKeyframe(sample.AccessUnit.Span, codec);
         lock (_lock)
         {
             timestamp = TimeSpan.Zero;

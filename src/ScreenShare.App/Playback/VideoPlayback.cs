@@ -8,7 +8,8 @@ using ScreenShare.Core.Protocol;
 namespace ScreenShare.App.Playback;
 
 // One accepted session on screen: binds a DecoderRun to the player element and replaces it after a
-// decode error. Create, use and dispose on the UI thread; events fire on it.
+// decode error. An HEVC decoder can also stay silent, without an error: no picture a while after its
+// first sample ends the playback too. Create, use and dispose on the UI thread; events fire on it.
 internal sealed class VideoPlayback : IDisposable
 {
     private readonly MediaPlayerElement _element;
@@ -17,6 +18,9 @@ internal sealed class VideoPlayback : IDisposable
     private readonly DispatcherQueue _ui;
     private readonly RestartBudget _restarts = new(3, TimeSpan.FromSeconds(10));
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private static readonly TimeSpan PictureTimeout = TimeSpan.FromSeconds(8);
+
+    private readonly DispatcherQueueTimer _picture;
     private DecoderRun? _run;
     private long _fed;
     private long _rendered;
@@ -29,7 +33,13 @@ internal sealed class VideoPlayback : IDisposable
         _session = session;
         _hello = hello;
         _ui = element.DispatcherQueue;
+        _picture = _ui.CreateTimer();
+        _picture.Interval = PictureTimeout;
+        _picture.IsRepeating = false;
+        _picture.Tick += (_, _) => GiveUp("The HEVC decoder shows no picture.");
     }
+
+    public VideoCodec Codec => _session.Codec;
 
     // Counters for the on-screen stats, over the whole session. Fed and Rendered: from any thread.
     public long Fed => Interlocked.Read(ref _fed);
@@ -52,23 +62,45 @@ internal sealed class VideoPlayback : IDisposable
 
     public event Action? Recovering;
 
-    // Raised once, when the restart budget is spent; the owner ends the session.
+    // Raised once, when the restart budget is spent or HEVC shows nothing; the owner ends the session.
     public event Action<string>? GaveUp;
 
     public void Start()
     {
-        var run = new DecoderRun(
+        DecoderRun? run = null;
+        var shown = false; // UI thread
+        var waiting = 0;
+        run = new DecoderRun(
             _session.Frames,
             _session.Audio,
             _hello,
-            () => Interlocked.Increment(ref _fed),
+            Codec,
+            () =>
+            {
+                Interlocked.Increment(ref _fed);
+                if (Codec == VideoCodec.Hevc && Interlocked.Exchange(ref waiting, 1) == 0)
+                {
+                    OnUi(run!, () =>
+                    {
+                        if (!shown)
+                        {
+                            _picture.Start();
+                        }
+                    });
+                }
+            },
             lag =>
             {
                 // Lag first: a reader that sees the count must see a lag.
                 Interlocked.Exchange(ref _lagTicks, lag.Ticks);
                 Interlocked.Increment(ref _rendered);
             });
-        run.Playing += () => OnUi(run, () => Playing?.Invoke());
+        run.Playing += () => OnUi(run, () =>
+        {
+            shown = true;
+            _picture.Stop();
+            Playing?.Invoke();
+        });
         run.Failed += message => OnUi(run, () => Recover(message));
         _run = run;
         _element.SetMediaPlayer(run.Player);
@@ -93,12 +125,13 @@ internal sealed class VideoPlayback : IDisposable
     private void Recover(string message)
     {
         DecodeErrors++;
-        Release();
         if (!_restarts.TrySpend(_clock.Elapsed))
         {
-            GaveUp?.Invoke(message);
+            GiveUp(message);
             return;
         }
+
+        Release();
 
         Restarts++;
         _session.RequestKeyframe();
@@ -106,8 +139,15 @@ internal sealed class VideoPlayback : IDisposable
         Start();
     }
 
+    private void GiveUp(string message)
+    {
+        Release();
+        GaveUp?.Invoke(message);
+    }
+
     private void Release()
     {
+        _picture.Stop();
         var run = _run;
         _run = null;
         _element.SetMediaPlayer(null);

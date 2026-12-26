@@ -6,7 +6,7 @@ public readonly record struct VideoSample(long PtsUs, ReadOnlyMemory<byte> Acces
 {
     public const int PtsSize = 8;
 
-    // Video frame payload: ptsUs i64 big-endian, then one H.264 access unit (Annex B).
+    // Video frame payload: ptsUs i64 big-endian, then one access unit (Annex B) in the session's codec.
     public static VideoSample Parse(byte[] payload)
     {
         if (payload.Length <= PtsSize)

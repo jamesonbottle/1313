@@ -1,3 +1,5 @@
+using ScreenShare.Core.Protocol;
+
 namespace ScreenShare.Core.Stats;
 
 // Cumulative counters of one session at one moment. At is any monotonic clock.
@@ -21,4 +23,5 @@ public sealed record StatsSample(
     TimeSpan? Lag,
     int? AudioBitrate = null,
     long AudioReceived = 0,
-    string AudioName = "AAC");
+    string AudioName = "AAC",
+    VideoCodec Codec = VideoCodec.H264);

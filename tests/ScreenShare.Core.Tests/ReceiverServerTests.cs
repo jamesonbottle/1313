@@ -16,6 +16,7 @@ public class ReceiverServerTests : IAsyncLifetime
     private readonly Channel<Tracked> _sessions = Channel.CreateUnbounded<Tracked>();
     private TlsCertificate _certificate = null!;
     private ReceiverServer _server = null!;
+    private volatile bool _canDecodeHevc;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -23,7 +24,11 @@ public class ReceiverServerTests : IAsyncLifetime
     {
         _certificate = TlsCertificate.CreateSelfSigned();
         _server = new ReceiverServer(_certificate);
-        _server.SessionStarted += session => _sessions.Writer.TryWrite(new Tracked(session));
+        _server.SessionStarted += session =>
+        {
+            session.CanDecodeHevc = _canDecodeHevc;
+            _sessions.Writer.TryWrite(new Tracked(session));
+        };
         _server.Start();
         return ValueTask.CompletedTask;
     }
@@ -282,5 +287,25 @@ public class ReceiverServerTests : IAsyncLifetime
 
         public TaskCompletionSource<Exception?> Ended { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public async Task Accept_NamesHevc_OnlyWhenOfferedAndDecodable(bool offered, bool decodable, bool hevc)
+    {
+        _canDecodeHevc = decodable;
+        using var phone = await FakePhone.ConnectAsync(_server.Port, Ct);
+        await phone.SendHelloAsync(NewHello() with { Hevc = offered });
+        var session = await NextSessionAsync();
+        var request = await session.Consent.Task.WaitAsync(Timeout, Ct);
+        Assert.Equal(hevc ? VideoCodec.Hevc : VideoCodec.H264, session.Session.Codec);
+        request.Allow();
+
+        var accept = await phone.ReadAsync();
+        Assert.Equal(FrameType.Accept, accept.Type);
+        Assert.Equal(hevc ? new byte[] { 1 } : Array.Empty<byte>(), accept.Payload.ToArray());
     }
 }

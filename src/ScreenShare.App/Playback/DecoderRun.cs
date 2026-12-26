@@ -26,17 +26,33 @@ internal sealed class DecoderRun : IDisposable
     private readonly MediaSource _source;
     private int _playing;
 
-    public DecoderRun(FrameQueue frames, AudioQueue audio, HelloMessage hello, Action onSample, Action<TimeSpan> onRendered)
+    // eAVEncH265VProfile_Main_420_8. The HEVC decoder wants the profile from the source.
+    private const int HevcMainProfile = 1;
+
+    public DecoderRun(
+        FrameQueue frames,
+        AudioQueue audio,
+        HelloMessage hello,
+        VideoCodec codec,
+        Action onSample,
+        Action<TimeSpan> onRendered)
     {
         _frames = frames;
         _audio = audio;
         _hasAudio = hello.Audio is not null;
-        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline());
+        _gate = new DecoderGate(hello.Audio is null ? null : new PlaybackTimeline(), codec);
         _onSample = onSample;
         _onRendered = onRendered;
         _frameDuration = TimeSpan.FromSeconds(1.0 / hello.Fps);
 
-        var video = VideoEncodingProperties.CreateH264();
+        var video = codec == VideoCodec.Hevc
+            ? VideoEncodingProperties.CreateHevc()
+            : VideoEncodingProperties.CreateH264();
+        if (codec == VideoCodec.Hevc)
+        {
+            video.ProfileId = HevcMainProfile;
+        }
+
         video.Width = (uint)hello.Width;
         video.Height = (uint)hello.Height;
         video.FrameRate.Numerator = (uint)hello.Fps;

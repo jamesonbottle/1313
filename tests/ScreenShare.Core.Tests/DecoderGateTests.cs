@@ -36,4 +36,14 @@ public class DecoderGateTests
         Assert.True(second > first);
         Assert.True(third > second);
     }
+
+    [Fact]
+    public void Hevc_GateOpensOnAnHevcKeyframe()
+    {
+        var gate = new DecoderGate(codec: VideoCodec.Hevc);
+
+        Assert.False(gate.TryAdmit(Idr, Ms(1), out _, out _));
+        Assert.True(gate.TryAdmit(new VideoSample(0, new byte[] { 0, 0, 1, 0x26, 1 }), Ms(2), out _, out var keyframe));
+        Assert.True(keyframe);
+    }
 }

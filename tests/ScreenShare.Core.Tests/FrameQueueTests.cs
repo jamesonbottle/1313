@@ -141,4 +141,28 @@ public class FrameQueueTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new FrameQueue(0));
     }
+
+    [Fact]
+    public void Hevc_StartsAtAnIdrOrCraPicture()
+    {
+        var queue = new FrameQueue(codec: VideoCodec.Hevc);
+
+        // H.264 bytes, then VPS, SPS, PPS and a trailing picture: no HEVC keyframe.
+        queue.Offer(Sample(0, Idr));
+        queue.Offer(Sample(1, [0, 0, 1, 0x40, 1, 0, 0, 1, 0x42, 1, 0, 0, 1, 0x44, 1, 0, 0, 1, 0x02, 1]));
+        Assert.Empty(Drain(queue));
+
+        queue.Offer(Sample(2, [0, 0, 0, 1, 0x26, 1]));
+        queue.Offer(Sample(3, [0, 0, 1, 0x02, 1]));
+        Assert.Equal(new long[] { 2L, 3L }, Drain(queue));
+    }
+
+    [Theory]
+    [InlineData(0x26)]
+    [InlineData(0x28)]
+    [InlineData(0x2A)]
+    public void Hevc_KeyframeTypes(byte header)
+    {
+        Assert.True(NalUnits.HasKeyframe([0, 0, 1, header, 1], VideoCodec.Hevc));
+    }
 }

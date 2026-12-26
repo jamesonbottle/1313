@@ -20,8 +20,12 @@ public sealed partial class MainWindow : Window
     private readonly StatsPanel _stats;
     private readonly VideoWindow _videoWindow;
 
-    public MainWindow(MainViewModel viewModel)
+    private readonly Action _hevcFailed;
+
+    // hevcFailed: this PC's HEVC decoding did not work.
+    public MainWindow(MainViewModel viewModel, Action hevcFailed)
     {
+        _hevcFailed = hevcFailed;
         ViewModel = viewModel;
         InitializeComponent();
         _capture = new PointerCapture(Video);
@@ -65,6 +69,12 @@ public sealed partial class MainWindow : Window
         playback.Recovering += () => ShowBadge("Recovering");
         playback.GaveUp += message =>
         {
+            if (session.Codec == VideoCodec.Hevc)
+            {
+                _hevcFailed();
+                message += " HEVC is off until this app restarts: connect the phone again.";
+            }
+
             ViewModel.ShowError(message);
             ShowBadge(message);
             EndSession(session);

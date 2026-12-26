@@ -13,9 +13,9 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 | Hex | Name | Direction | Payload |
 |-----|------|-----------|---------|
 | 01 | Hello | phone → PC | UTF-8 JSON |
-| 02 | Accept | PC → phone | empty |
+| 02 | Accept | PC → phone | empty = H.264; one byte `01` = HEVC |
 | 03 | Reject | PC → phone | empty |
-| 04 | Video | phone → PC | `ptsUs i64 BE` + one H.264 access unit |
+| 04 | Video | phone → PC | `ptsUs i64 BE` + one access unit |
 | 05 | RequestKeyframe | PC → phone | empty |
 | 06 | Bye | either | empty |
 | 07 | Pointer | PC → phone | `action u8` + `x u16 BE` + `y u16 BE` |
@@ -31,6 +31,7 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 - width, height, fps - fixed for the whole session
 - Limits - proto must be 1; name 1 to 64 chars, not blank, no control characters; width and height 1 to 8192; fps 1 to 120; nonce exactly 32 hex chars; unknown fields ignored; any violation = protocol error
 - input - optional, absent = false; true only when the phone's input (accessibility) service is running and the link is TLS
+- hevc - optional boolean, absent = false; true = the phone wants HEVC and can encode it at this size and fps; the phone leaves it out when false
 - audio - optional, absent = no audio; `{"sampleRate":48000,"channels":2,"bitrate":128000}`; sampleRate 44100 or 48000, channels 1 or 2, bitrate 64000 to 320000 bit/s; fixed for the session; the phone sends 48000 and 2; codec `"aac"` or `"opus"`, absent = `"aac"`, opus only at 48000; anything else = protocol error
 - nonce - 16 random bytes from the phone, hex encoded
 
@@ -56,17 +57,18 @@ Identical copy in 1313 (Windows) and 1414 (Android). Change both in the same ses
 
 1. Phone finds PC, connects (TLS, or plaintext after the phone user confirms), sends Hello
 2. Both screens show the pairing code, or an unencrypted warning in plaintext; PC user taps Allow or Deny
-3. PC sends Accept or Reject; Reject is followed by socket close
+3. PC sends Accept or Reject; Reject is followed by socket close; Accept names the codec: empty = H.264, `01` = HEVC, allowed only if Hello had `hevc` true; any other payload = protocol error
 4. Phone starts capture, sends Video frames, and Audio frames if Hello had `audio` (Audio without it = protocol error)
 5. Either side sends Bye or closes the socket to end
 6. PC sends RequestKeyframe after dropped frames or decode errors
 
 ## Video format
 
-- Codec - H.264, Annex B byte stream, one access unit per Video frame
+- Codec - H.264, or HEVC when Accept said so; Annex B byte stream, one access unit per Video frame
 - Payload - 8-byte ptsUs, then at least 1 byte of access unit; shorter = protocol error
-- Parameter sets - SPS and PPS prepended to every IDR frame
-- Encoder - no B-frames, IDR every 1 s, CBR, size and fps from Hello
+- Parameter sets - prepended to every keyframe: H.264 SPS and PPS; HEVC VPS, SPS and PPS, behind the access unit delimiter if there is one
+- Keyframes - H.264 IDR; HEVC IDR, CRA or BLA (NAL types 16 to 21); HEVC is 8-bit Main profile
+- Encoder - no B-frames, keyframe every 1 s, CBR, size and fps from Hello
 - Timestamps - ptsUs = microseconds since capture start, monotonic; same clock and zero as audio
 
 ## Audio format
