@@ -50,8 +50,15 @@ Sender repo: github.com/jamesonbottle/1414. Wire spec: `docs/PROTOCOL.md` (ident
     - Views/StatsPanel.cs, Stats/StatsSample.cs, Stats/StatsReport.cs - take the codec name; "H.264" is a literal in StatsReport
     - Display/VideoShape.cs, Display/WindowSizing.cs, Input/PointerMapper.cs, Views/VideoWindow.cs - use the Hello size, not the decoded one; a decoder that shows uncropped padding would give an edge strip and shifted taps; no change unless a device check shows it
     - docs/PROTOCOL.md (both copies) - frame table (Accept payload, Video), Hello JSON, Session flow step 3, Video format
-    - README.md; CLAUDE.md - Pipeline, Decisions, Files, Gotchas say H.264
+    - README.md - names no codec today; Requires gains the optional HEVC codec pack
+    - CLAUDE.md - Pipeline, Decisions, Files, Gotchas say H.264 or IDR
     - tests/smoke/smoke.ps1 - splits at NAL 9 with `-band 31`; expects Accept length 0; waits for `^H\.264` in the stats; checks the window shape against 288x640, so clip.h265 needs that size
+  - Also hardcoded - found by a whole-repo search for H.264, NAL types and IDR; adds to the Rewrite list
+    - Playback/FrameQueue.cs - `IdrNalType = 5` and the mask `& 0x1F` move into NalUnits; names and comments say "keyframe", not "IDR" (HEVC keyframes include CRA)
+    - Playback/DecoderGate.cs, Net/ReceiverSession.cs (RequestKeyframe) - comments say IDR
+    - H.264 test bytes (0x67, 0x68, 0x65, 0x41) - in FrameQueueTests, DecoderGateTests, PlaybackTimelineTests, PlainTransportTests and ReceiverServerTests; they stay as the H.264 cases, HEVC cases go beside them
+    - tests/smoke/smoke.ps1 - the path `clip.h264` is a literal; `$codecName` means the audio codec, so the video codec needs its own variable
+    - Numbers - no PC value is specific to H.264: queue sizes count frames; the 8 MiB frame cap and the Hello limits hold for any codec
   - No change found - FrameCodec, FrameType, Frame, AudioFormat, AudioSample, AudioQueue, RestartBudget, InputMessage, PairingCode, Outbox (Post already takes a payload), ConsentRequest, TlsCertificate, ConsentDialog, PointerCapture, TouchTracker, WheelAccumulator, DnsSdAdvertiser, SingleInstance, project files
   - Size limits - Microsoft lists 48x48 to 4096x2304 for both the H.264 and the HEVC decoder; a video taller than 2304 (typed size) is unchecked for either
   - Tests - HEVC byte vectors in FrameQueueTests and DecoderGateTests (VPS 40 01, SPS 42 01, PPS 44 01, IDR 26 01 or 28 01, CRA 2A 01, delta 02 01); `hevc` in HelloMessageTests; offer x decoder with the Accept payload in ReceiverServerTests and PlainTransportTests (only the frame type is checked now); StatsReportTests
