@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
         var playback = new VideoPlayback(Video, session, hello);
         playback.Playing += () => ShowBadge("Playing");
         playback.Recovering += () => ShowBadge("Recovering");
+        playback.NoPicture += () => ShowBadge("HEVC: no picture reported. If the screen stays black, choose H.264 on the phone.");
         playback.GaveUp += message =>
         {
             if (session.Codec == VideoCodec.Hevc)

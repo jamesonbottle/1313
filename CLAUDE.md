@@ -93,7 +93,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Unknown frame type - protocol error, close socket (v1 has no optional frames) - skip and continue
 - Keyframe detection - NalUnits scans Annex B for the codec's keyframe types - extra keyframe flag on the wire (spec has none); guessing the codec from the bytes
 - HEVC choice - phone offers it, PC accepts only with a decoder (CodecQuery); ReceiverSession.CanDecodeHevc set in SessionStarted - a delegate through ReceiverHost and ReceiverServer
-- Silent HEVC decoder - no picture 8 s after the first sample ends the session and turns HEVC off until restart - decoder restarts (never spend the budget)
+- Silent HEVC decoder - no rendered frame 8 s after the first sample shows a warning badge - ending the session (a PC that does not report rendering would lose a working picture)
 - Hello limits - fixed in PROTOCOL.md (name 1-64, size 1-8192, fps 1-120, nonce 32 hex) - unchecked values from the phone
 - Certificate key - ECDSA P-256, CN fixed, valid 1 year, new per run - RSA (slower, bigger handshake)
 - Publish with XAML - EnableMsixTooling (puts ScreenShare.App.pri in the output) - copying the .pri by hand in CI
@@ -172,7 +172,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - Views/VideoWindow.cs - window size: full screen, and while playing only the sizes WindowSizing allows; restores the old size afterwards
 - Views/ConsentDialog.xaml, Views/ConsentDialog.xaml.cs - ContentDialog showing phone name, pairing code, Allow and Deny. unencrypted warning instead of the code when Code is null
 - Discovery/DnsSdAdvertiser.cs - registers `_screenshare._tcp` with DnsServiceRegister (async callback), no TXT; deregisters on exit
-- Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts; gives up on an HEVC decoder that shows no picture
+- Playback/VideoPlayback.cs - one per accepted session: binds a DecoderRun to the player element; after a decode error disposes it, requests a keyframe and starts a new one; raises Playing, Recovering, GaveUp; counts fed, rendered, decode errors, restarts; raises NoPicture when HEVC renders nothing
 - Playback/DecoderRun.cs - one decoder: MediaPlayer (RealTimePlayback) fed by a MediaStreamSource (H.264 or HEVC, plus AAC or Opus when announced, IsLive, BufferTime 0) pulling from FrameQueue and AudioQueue through DecoderGate; raises Playing and Failed; reports each fed and rendered sample and the decoded size
 
 ### tests/ScreenShare.Core.Tests
@@ -212,6 +212,7 @@ Control (PC → phone): mouse over MediaPlayerElement → PointerCapture → Poi
 - DnsServiceRegister - async; registration ends with the process
 - Parameter sets - SPS and PPS (HEVC: VPS too) arrive in-band before each keyframe; no separate config frame
 - HEVC - optional Windows codec pack; without it every session is H.264
+- "Playing" badge - follows the player's position, which can advance before any frame was sent (seen in CI); it does not prove a picture, the stats `shown` does
 - Publish - WinUI 3 gives folder output only; single-file EXE unsupported; without EnableMsixTooling the app.pri is missing and the app dies with 0xC000027B
 - Platform - always pass `-p:Platform=x64` for App
 - Pointer capture - call CapturePointer on press so Up still arrives outside the player; send Up on PointerCaptureLost

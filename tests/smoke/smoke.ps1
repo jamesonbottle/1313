@@ -78,6 +78,9 @@ function Get-Pts([double]$Microseconds) {
 try {
     Wait-Element '^Waiting for a phone$' | Out-Null
     $port = [int]((Wait-Element '^Port \d+$').Current.Name -replace 'Port ', '')
+    # Split before connecting: frames must flow as soon as the PC accepts.
+    $clips = @{ 'clip.h264' = @(Get-AccessUnits 'clip.h264') }
+    if ($Hevc) { $clips['clip.h265'] = @(Get-AccessUnits 'clip.h265') }
 
     # A second copy must leave at once, or the PC is advertised twice.
     $second = Start-Process $AppPath -PassThru
@@ -133,7 +136,7 @@ public struct RECT { public int Left, Top, Right, Bottom; }
         $clip = 'clip.h265'
     }
     if ($Hevc) { Write-Host "Asked for HEVC, the PC answered $($videoCodec.Replace('\', ''))" }
-    $units = @(Get-AccessUnits $clip)
+    $units = $clips[$clip]
 
     $script:sent = 0
     $script:heard = 0

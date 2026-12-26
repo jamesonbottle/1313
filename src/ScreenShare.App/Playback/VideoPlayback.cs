@@ -8,8 +8,9 @@ using ScreenShare.Core.Protocol;
 namespace ScreenShare.App.Playback;
 
 // One accepted session on screen: binds a DecoderRun to the player element and replaces it after a
-// decode error. An HEVC decoder can also stay silent, without an error: no picture a while after its
-// first sample ends the playback too. Create, use and dispose on the UI thread; events fire on it.
+// decode error. An HEVC decoder can also stay black without an error: if no frame is reported as rendered
+// a while after its first sample, NoPicture is raised. It only warns, as not every PC reports rendering.
+// Create, use and dispose on the UI thread; events fire on it.
 internal sealed class VideoPlayback : IDisposable
 {
     private readonly MediaPlayerElement _element;
@@ -36,7 +37,7 @@ internal sealed class VideoPlayback : IDisposable
         _picture = _ui.CreateTimer();
         _picture.Interval = PictureTimeout;
         _picture.IsRepeating = false;
-        _picture.Tick += (_, _) => GiveUp("The HEVC decoder shows no picture.");
+        _picture.Tick += (_, _) => NoPicture?.Invoke();
     }
 
     public VideoCodec Codec => _session.Codec;
@@ -62,14 +63,16 @@ internal sealed class VideoPlayback : IDisposable
 
     public event Action? Recovering;
 
-    // Raised once, when the restart budget is spent or HEVC shows nothing; the owner ends the session.
+    public event Action? NoPicture;
+
+    // Raised once, when the restart budget is spent; the owner ends the session.
     public event Action<string>? GaveUp;
 
     public void Start()
     {
         DecoderRun? run = null;
-        var shown = false; // UI thread
-        var waiting = 0;
+        var fed = 0;
+        var rendered = 0;
         run = new DecoderRun(
             _session.Frames,
             _session.Audio,
@@ -78,11 +81,11 @@ internal sealed class VideoPlayback : IDisposable
             () =>
             {
                 Interlocked.Increment(ref _fed);
-                if (Codec == VideoCodec.Hevc && Interlocked.Exchange(ref waiting, 1) == 0)
+                if (Codec == VideoCodec.Hevc && Interlocked.Exchange(ref fed, 1) == 0)
                 {
                     OnUi(run!, () =>
                     {
-                        if (!shown)
+                        if (Volatile.Read(ref rendered) == 0)
                         {
                             _picture.Start();
                         }
@@ -94,13 +97,16 @@ internal sealed class VideoPlayback : IDisposable
                 // Lag first: a reader that sees the count must see a lag.
                 Interlocked.Exchange(ref _lagTicks, lag.Ticks);
                 Interlocked.Increment(ref _rendered);
+                if (Codec == VideoCodec.Hevc && Interlocked.Exchange(ref rendered, 1) == 0)
+                {
+                    OnUi(run!, () =>
+                    {
+                        _picture.Stop();
+                        Playing?.Invoke(); // replaces the warning, if it came first
+                    });
+                }
             });
-        run.Playing += () => OnUi(run, () =>
-        {
-            shown = true;
-            _picture.Stop();
-            Playing?.Invoke();
-        });
+        run.Playing += () => OnUi(run, () => Playing?.Invoke());
         run.Failed += message => OnUi(run, () => Recover(message));
         _run = run;
         _element.SetMediaPlayer(run.Player);
@@ -127,7 +133,8 @@ internal sealed class VideoPlayback : IDisposable
         DecodeErrors++;
         if (!_restarts.TrySpend(_clock.Elapsed))
         {
-            GiveUp(message);
+            Release();
+            GaveUp?.Invoke(message);
             return;
         }
 
@@ -137,12 +144,6 @@ internal sealed class VideoPlayback : IDisposable
         _session.RequestKeyframe();
         Recovering?.Invoke();
         Start();
-    }
-
-    private void GiveUp(string message)
-    {
-        Release();
-        GaveUp?.Invoke(message);
     }
 
     private void Release()
